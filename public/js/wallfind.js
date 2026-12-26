@@ -153,8 +153,8 @@ function measureEdge(data, W, H, ch, dir, ex, ey, len, cross) {
      píxeles seguidos alrededor del centro no se parecen a ninguno de los
      dos lados. Una línea de cuadrícula da 1 o 2; un muro, más; una puerta
      dibujada como un bloque, todavía más. */
-  const invR = 1 / (rowsN || 1);
-  for (let i = 0; i < profSum.length; i++) profSum[i] *= invR;
+  const dR = rowsN || 1;
+  for (let i = 0; i < profSum.length; i++) profSum[i] /= dR;
   const la = lum(A), lb = lum(B), tol = Math.max(18, Math.abs(la - lb) * 0.25);
   const off = v => Math.abs(v - la) > tol && Math.abs(v - lb) > tol;
   let thick = 0;

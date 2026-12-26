@@ -411,17 +411,19 @@ function smoothLine(points, steps = 6) {
 }
 
 export function buildMasks(fx, cols, rows) {
-  let hasWater = false, hasRiver = false, hasSea = false, hasSwamp = false, hasIndoor = false, hasLava = false, hasCover = false, color = null;
+  let hasWater = false, hasRiver = false, hasSea = false, hasSwamp = false, hasIndoor = false, hasLava = false, hasCover = false;
+  let color = null, riverColor = null;
   for (const f of fx) {
     if (f.k === "water") {
       hasWater = true; color = color || f.color;
       if (f.mode === "sea") hasSea = true;
       if (f.mode === "swamp") hasSwamp = true;
-    } else if (f.k === "river") { hasWater = true; hasRiver = true; color = color || f.color; }
+    } else if (f.k === "river") { hasWater = true; hasRiver = true; riverColor = riverColor || f.color; }
     else if (f.k === "mask") hasIndoor = true;
     else if (f.k === "lava") hasLava = true;
     else if (f.k === "cover") hasCover = true;
   }
+  const waterColor = color || riverColor || "#3f7f95";
   /* Sin agua, lava ni salas pintadas las tres texturas son constantes: 1×1
      evita reservar seis lienzos y desenfocar cientos de miles de ceros */
   if (!hasWater && !hasIndoor && !hasLava) {
@@ -430,7 +432,7 @@ export function buildMasks(fx, cols, rows) {
       mask: new Uint8Array(4),
       aux: new Uint8Array([128, 128, 0, 0]),
       kind: new Uint8Array([0, 0, 0, 255]),
-      hasWater: false, hasLava: false, waterColor: color || "#3f7f95"
+      hasWater: false, waterColor
     };
   }
   const S = Math.max(4, Math.min(12, Math.floor(2048 / Math.max(cols, rows))));
@@ -501,7 +503,7 @@ export function buildMasks(fx, cols, rows) {
     if (flowD) { a[o] = flowD[o]; a[o + 1] = flowD[o + 1]; }
     else { a[o] = 128; a[o + 1] = 128; }
   }
-  return { W, H, mask: m, aux: a, kind, hasWater, hasLava, waterColor: color || "#3f7f95" };
+  return { W, H, mask: m, aux: a, kind, hasWater, waterColor };
 }
 
 /* Fuegos, luces y zonas de niebla, en el formato del sombreador */

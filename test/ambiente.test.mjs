@@ -105,8 +105,35 @@ test("el motor cabe en los móviles con pocos uniformes", async () => {
 
 test("sin agua, lava ni salas las máscaras salen neutras de 1×1 sin tocar el lienzo", () => {
   const m = buildMasks([{ k: "fire", x: 5, y: 5, r: 4, color: "#ff9933", s: 1 }], 60, 40);
-  assert.deepEqual([m.W, m.H, m.hasWater, m.hasLava], [1, 1, false, false]);
+  assert.deepEqual([m.W, m.H, m.hasWater], [1, 1, false]);
   assert.deepEqual([...m.mask], [0, 0, 0, 0]);
   assert.deepEqual([...m.aux], [128, 128, 0, 0]);
   assert.deepEqual([...m.kind], [0, 0, 0, 255]);
+});
+
+test("el color del agua prevalece sobre el del río aunque el río vaya antes", () => {
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      const c = { width: 0, height: 0 };
+      c.getContext = () => ({
+        setTransform() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {},
+        closePath() {}, fill() {}, stroke() {},
+        getImageData: (_, __, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) })
+      });
+      return c;
+    }
+  };
+  try {
+    const m = buildMasks([
+      { k: "river", points: [[1, 1], [5, 5]], w: 1, color: "#aa0000" },
+      { k: "water", loops: [[[2, 2], [6, 2], [6, 6], [2, 6]]], color: "#0000aa" }
+    ], 10, 10);
+    assert.equal(m.waterColor, "#0000aa");
+    const solo = buildMasks([{ k: "river", points: [[1, 1], [5, 5]], w: 1, color: "#aa0000" }], 10, 10);
+    assert.equal(solo.waterColor, "#aa0000");
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
 });

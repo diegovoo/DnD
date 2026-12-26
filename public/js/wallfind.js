@@ -44,87 +44,125 @@ const median = arr => {
 const dist3 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 const lum = c => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
 
-/* Lector de píxeles: data es RGBA (canvas) o RGB */
-function reader(data, W, H, channels) {
-  return (x, y) => {
-    const i = (clamp(Math.round(y), 0, H - 1) * W + clamp(Math.round(x), 0, W - 1)) * channels;
-    return [data[i], data[i + 1], data[i + 2]];
-  };
-}
+/* Índice en data (RGBA o RGB) sin crear arrays temporales por píxel */
+const pxIdx = (W, H, ch, x, y) => {
+  const ix = Math.round(x), iy = Math.round(y);
+  const cx = ix < 0 ? 0 : ix >= W ? W - 1 : ix;
+  const cy = iy < 0 ? 0 : iy >= H ? H - 1 : iy;
+  return (cy * W + cx) * ch;
+};
 
 /* Media de color de un rectángulo de la imagen (muestreo cada `step` px) */
-function meanColor(px, x0, y0, x1, y1, step) {
+function meanColor(data, W, H, ch, x0, y0, x1, y1, step) {
   let r = 0, g = 0, b = 0, n = 0;
-  for (let y = y0; y <= y1; y += step)
+  for (let y = y0; y <= y1; y += step) {
+    const iy = Math.round(y), cy = iy < 0 ? 0 : iy >= H ? H - 1 : iy, row = cy * W;
     for (let x = x0; x <= x1; x += step) {
-      const c = px(x, y);
-      r += c[0]; g += c[1]; b += c[2]; n++;
+      const ix = Math.round(x), cx = ix < 0 ? 0 : ix >= W ? W - 1 : ix;
+      const i = (row + cx) * ch;
+      r += data[i]; g += data[i + 1]; b += data[i + 2]; n++;
     }
+  }
   return n ? [r / n, g / n, b / n] : [0, 0, 0];
+}
+
+/* Solo la medida «thin» para el centro de la casilla, sin calcular el resto del borde */
+function measureThin(data, W, H, ch, vert, ex, ey, len, cross) {
+  const t0 = len * 0.2, t1 = len * 0.8, tStep = Math.max(1, len / 24);
+  const half = Math.max(1, Math.round(cross * 0.15));
+  const sideIn = Math.max(half + 1, Math.round(cross * 0.25)), sideOut = Math.max(sideIn + 1, Math.round(cross * 0.45));
+  const sideCount = sideOut - sideIn + 1;
+  const thinRows = [];
+  for (let t = t0; t <= t1; t += tStep) {
+    let la = 0, lb = 0;
+    for (let u = sideIn; u <= sideOut; u++) {
+      const ia = vert ? pxIdx(W, H, ch, ex - u, ey + t) : pxIdx(W, H, ch, ex + t, ey - u);
+      const ib = vert ? pxIdx(W, H, ch, ex + u, ey + t) : pxIdx(W, H, ch, ex + t, ey + u);
+      la += 0.299 * data[ia] + 0.587 * data[ia + 1] + 0.114 * data[ia + 2];
+      lb += 0.299 * data[ib] + 0.587 * data[ib + 1] + 0.114 * data[ib + 2];
+    }
+    la /= sideCount; lb /= sideCount;
+    let lo = Infinity;
+    for (let u = -half; u <= half; u++) {
+      const ic = vert ? pxIdx(W, H, ch, ex + u, ey + t) : pxIdx(W, H, ch, ex + t, ey + u);
+      const l = 0.299 * data[ic] + 0.587 * data[ic + 1] + 0.114 * data[ic + 2];
+      if (l < lo) lo = l;
+    }
+    thinRows.push((la < lb ? la : lb) - lo);
+  }
+  return median(thinRows);
 }
 
 /* Corte transversal de un borde. Devuelve medidas en «unidades de brillo»
    (0…255). dir "v": borde vertical en x = ex, de y0 a y0 + len. */
-function measureEdge(px, dir, ex, ey, len, cross) {
-  /* Coordenadas: t a lo largo del borde, u de través (negativo: casilla de
-     antes, positivo: casilla de después) */
-  const at = dir === "v" ? (t, u) => px(ex + u, ey + t) : (t, u) => px(ex + t, ey + u);
+function measureEdge(data, W, H, ch, dir, ex, ey, len, cross) {
+  const vert = dir === "v";
   const t0 = len * 0.2, t1 = len * 0.8;
   const tStep = Math.max(1, len / 24);
   const half = Math.max(1, Math.round(cross * 0.15));       // franja central
   const sideIn = Math.max(half + 1, Math.round(cross * 0.25)), sideOut = Math.max(sideIn + 1, Math.round(cross * 0.45));
+  const sideCount = sideOut - sideIn + 1, midCount = 2 * half + 1;
 
-  const A = [0, 0, 0], B = [0, 0, 0], C = [0, 0, 0];
-  let nA = 0, nB = 0, nC = 0;
+  let ar = 0, ag = 0, ab = 0, br = 0, bg = 0, bb = 0, cr = 0, cg = 0, cb = 0;
+  let nA = 0, nC = 0, whiteRows = 0, rowsN = 0;
   const darkRows = [], lightRows = [], thinRows = [];
-  let whiteRows = 0, rowsN = 0;
+  const profSum = new Float64Array(2 * sideIn + 1);
   for (let t = t0; t <= t1; t += tStep) {
-    let la = 0, lb = 0, ca = 0, cb = 0;
+    let la = 0, lb = 0;
     for (let u = sideIn; u <= sideOut; u++) {
-      const a = at(t, -u), b = at(t, u);
-      for (let k = 0; k < 3; k++) { A[k] += a[k]; B[k] += b[k]; }
-      la += lum(a); lb += lum(b); ca++; cb++;
-      nA++; nB++;
+      const ia = vert ? pxIdx(W, H, ch, ex - u, ey + t) : pxIdx(W, H, ch, ex + t, ey - u);
+      const ib = vert ? pxIdx(W, H, ch, ex + u, ey + t) : pxIdx(W, H, ch, ex + t, ey + u);
+      const rA = data[ia], gA = data[ia + 1], bA = data[ia + 2];
+      const rB = data[ib], gB = data[ib + 1], bB = data[ib + 2];
+      ar += rA; ag += gA; ab += bA;
+      br += rB; bg += gB; bb += bB;
+      const lA = 0.299 * rA + 0.587 * gA + 0.114 * bA;
+      const lB = 0.299 * rB + 0.587 * gB + 0.114 * bB;
+      la += lA; lb += lB;
+      if (u === sideIn) { profSum[0] += lA; profSum[2 * sideIn] += lB; }
+      nA++;
     }
-    la /= ca; lb /= cb;
-    /* Media de la franja central: una línea de cuadrícula de 1 px apenas la
-       mueve; un muro de varios píxeles, sí */
-    let sum = 0, cnt = 0, lo = Infinity;
-    for (let u = -half; u <= half; u++) {
-      const c = at(t, u);
-      for (let k = 0; k < 3; k++) C[k] += c[k];
-      nC++;
-      const l = lum(c);
-      sum += l; cnt++;
-      if (l < lo) lo = l;
+    la /= sideCount; lb /= sideCount;
+    /* Media de la franja central y perfil en la misma pasada */
+    let sum = 0, lo = Infinity;
+    for (let u = -sideIn + 1; u < sideIn; u++) {
+      const ic = vert ? pxIdx(W, H, ch, ex + u, ey + t) : pxIdx(W, H, ch, ex + t, ey + u);
+      const rC = data[ic], gC = data[ic + 1], bC = data[ic + 2];
+      const l = 0.299 * rC + 0.587 * gC + 0.114 * bC;
+      profSum[u + sideIn] += l;
+      if (u >= -half && u <= half) {
+        cr += rC; cg += gC; cb += bC; nC++;
+        sum += l;
+        if (l < lo) lo = l;
+      }
     }
-    const mid = sum / cnt;
-    darkRows.push(Math.min(la, lb) - mid);
-    lightRows.push(mid - Math.max(la, lb));
-    thinRows.push(Math.min(la, lb) - lo);
-    if (mid >= 170 && mid - Math.max(la, lb) >= 25) whiteRows++;
+    const mid = sum / midCount;
+    const minL = la < lb ? la : lb, maxL = la > lb ? la : lb;
+    darkRows.push(minL - mid);
+    lightRows.push(mid - maxL);
+    thinRows.push(minL - lo);
+    if (mid >= 170 && mid - maxL >= 25) whiteRows++;
     rowsN++;
   }
-  for (let k = 0; k < 3; k++) { A[k] /= nA || 1; B[k] /= nB || 1; C[k] /= nC || 1; }
+  const dA = nA || 1, dC = nC || 1;
+  const A = [ar / dA, ag / dA, ab / dA];
+  const B = [br / dA, bg / dA, bb / dA];
+  const C = [cr / dC, cg / dC, cb / dC];
 
   /* Grosor de lo que hay encima del borde: en el corte medio, cuántos
      píxeles seguidos alrededor del centro no se parecen a ninguno de los
      dos lados. Una línea de cuadrícula da 1 o 2; un muro, más; una puerta
      dibujada como un bloque, todavía más. */
-  const prof = [];
-  for (let u = -sideIn; u <= sideIn; u++) {
-    let s = 0, c = 0;
-    for (let t = t0; t <= t1; t += tStep) { s += lum(at(t, u)); c++; }
-    prof.push(s / c);
-  }
+  const invR = 1 / (rowsN || 1);
+  for (let i = 0; i < profSum.length; i++) profSum[i] *= invR;
   const la = lum(A), lb = lum(B), tol = Math.max(18, Math.abs(la - lb) * 0.25);
   const off = v => Math.abs(v - la) > tol && Math.abs(v - lb) > tol;
   let thick = 0;
   const mid0 = sideIn;
-  if (off(prof[mid0]) || off(prof[mid0 - 1] ?? prof[mid0]) || off(prof[mid0 + 1] ?? prof[mid0])) {
+  if (off(profSum[mid0]) || off(profSum[mid0 - 1] ?? profSum[mid0]) || off(profSum[mid0 + 1] ?? profSum[mid0])) {
     let lo = mid0, hi = mid0;
-    while (lo > 0 && off(prof[lo - 1])) lo--;
-    while (hi < prof.length - 1 && off(prof[hi + 1])) hi++;
+    while (lo > 0 && off(profSum[lo - 1])) lo--;
+    while (hi < profSum.length - 1 && off(profSum[hi + 1])) hi++;
     thick = (hi - lo + 1) / cross;
   }
   return {
@@ -144,7 +182,6 @@ function measureEdge(px, dir, ex, ey, len, cross) {
 /* Mide todos los bordes interiores del tablero.
    grid: { x, y, w, h, cols, rows } en píxeles de la imagen (como imgGrid). */
 export function measureWalls(data, W, H, grid, channels = 4) {
-  const px = reader(data, W, H, channels);
   const { cols, rows } = grid;
   const X = c => grid.x + c * grid.w, Y = r => grid.y + r * grid.h;
   const inside = (cx, cy) => X(cx) >= -grid.w * 0.5 && X(cx + 1) <= W + grid.w * 0.5
@@ -159,9 +196,9 @@ export function measureWalls(data, W, H, grid, channels = 4) {
   for (let cy = 0; cy < rows; cy++)
     for (let cx = 0; cx < cols; cx++) {
       if (!inside(cx, cy)) { cells.push(null); midThin.push(null); continue; }
-      cells.push(meanColor(px, X(cx) + grid.w * 0.25, Y(cy) + grid.h * 0.25, X(cx) + grid.w * 0.75, Y(cy) + grid.h * 0.75, step));
-      const v = measureEdge(px, "v", X(cx) + grid.w / 2, Y(cy), grid.h, grid.w).thin;
-      const h = measureEdge(px, "h", X(cx), Y(cy) + grid.h / 2, grid.w, grid.h).thin;
+      cells.push(meanColor(data, W, H, channels, X(cx) + grid.w * 0.25, Y(cy) + grid.h * 0.25, X(cx) + grid.w * 0.75, Y(cy) + grid.h * 0.75, step));
+      const v = measureThin(data, W, H, channels, true, X(cx) + grid.w / 2, Y(cy), grid.h, grid.w);
+      const h = measureThin(data, W, H, channels, false, X(cx), Y(cy) + grid.h / 2, grid.w, grid.h);
       midThin.push((v + h) / 2);
     }
 
@@ -177,55 +214,64 @@ export function measureWalls(data, W, H, grid, channels = 4) {
       const T = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
       /* Franjas pegadas a cada diagonal, a un lado y a otro (cerca del
          centro de la casilla): a = [arriba-izda, abajo-dcha], d = [arriba-dcha, abajo-izda] */
-      const S = { a: [[0, 0, 0, 0], [0, 0, 0, 0]], d: [[0, 0, 0, 0], [0, 0, 0, 0]] };
+      const Sa0 = [0, 0, 0, 0], Sa1 = [0, 0, 0, 0], Sd0 = [0, 0, 0, 0], Sd1 = [0, 0, 0, 0];
       const lums = [];
-      for (let j = 0; j < sN; j++)
+      const x0 = X(cx), y0 = Y(cy);
+      for (let j = 0; j < sN; j++) {
+        const v = (j + 0.5) / sN;
+        if (v < 0.1 || v > 0.9) continue;
+        const py = y0 + v * grid.h;
         for (let i = 0; i < sN; i++) {
-          const u = (i + 0.5) / sN, v = (j + 0.5) / sN;            // 0…1 dentro de la casilla
-          if (u < 0.1 || u > 0.9 || v < 0.1 || v > 0.9) continue;  // lejos de los bordes (cuadrícula)
-          const d1 = v - u, d2 = u + v - 1;                          // distancia a \ y a /
-          const c0 = px(X(cx) + u * grid.w, Y(cy) + v * grid.h);
-          lums.push(lum(c0));
-          for (const [type, d] of [["a", d2], ["d", d1]]) {
-            const ad = Math.abs(d);
-            if (ad < 0.1 || ad > 0.32) continue;
-            const t = S[type][d < 0 ? 0 : 1];
-            for (let k = 0; k < 3; k++) t[k] += c0[k];
-            t[3]++;
+          const u = (i + 0.5) / sN;
+          if (u < 0.1 || u > 0.9) continue;
+          const d1 = v - u, d2 = u + v - 1;
+          const idx = pxIdx(W, H, channels, x0 + u * grid.w, py);
+          const r = data[idx], g = data[idx + 1], b = data[idx + 2];
+          lums.push(0.299 * r + 0.587 * g + 0.114 * b);
+          const ad2 = d2 < 0 ? -d2 : d2;
+          if (ad2 >= 0.1 && ad2 <= 0.32) {
+            const t = d2 < 0 ? Sa0 : Sa1;
+            t[0] += r; t[1] += g; t[2] += b; t[3]++;
           }
-          if (Math.abs(d1) < 0.12 || Math.abs(d2) < 0.12) continue; // lejos de las diagonales
-          const q = d1 < 0 ? (d2 < 0 ? 0 : 1) : (d2 < 0 ? 3 : 2);   // 0 arriba, 1 dcha, 2 abajo, 3 izda
-          for (let k = 0; k < 3; k++) T[q][k] += c0[k];
-          T[q][3]++;
+          const ad1 = d1 < 0 ? -d1 : d1;
+          if (ad1 >= 0.1 && ad1 <= 0.32) {
+            const t = d1 < 0 ? Sd0 : Sd1;
+            t[0] += r; t[1] += g; t[2] += b; t[3]++;
+          }
+          if (ad1 < 0.12 || ad2 < 0.12) continue;
+          const q = d1 < 0 ? (d2 < 0 ? 0 : 1) : (d2 < 0 ? 3 : 2);
+          const tq = T[q];
+          tq[0] += r; tq[1] += g; tq[2] += b; tq[3]++;
         }
+      }
       lums.sort((p, q) => p - q);
       bright.push(lums.length ? lums[Math.floor(lums.length * 0.85)] : 0);
       const mean4 = t => [t[0] / (t[3] || 1), t[1] / (t[3] || 1), t[2] / (t[3] || 1)];
       tri.push(T.map(mean4));
-      strip.push({ a: S.a.map(mean4), d: S.d.map(mean4) });
+      strip.push({ a: [mean4(Sa0), mean4(Sa1)], d: [mean4(Sd0), mean4(Sd1)] });
       /* Brillo a lo largo de cada diagonal (del 15 al 85 %) */
-      const along = which => {
-        let s = 0, c = 0;
-        for (let k = 0; k <= 16; k++) {
-          const t = 0.15 + 0.7 * k / 16;
-          const u = which === "d" ? t : 1 - t, v = t;
-          s += lum(px(X(cx) + u * grid.w, Y(cy) + v * grid.h)); c++;
-        }
-        return s / c;
-      };
-      diag.push({ d: along("d"), a: along("a") });
+      let sd = 0, sa = 0;
+      for (let k = 0; k <= 16; k++) {
+        const t = 0.15 + 0.7 * k / 16;
+        const py = y0 + t * grid.h;
+        const id = pxIdx(W, H, channels, x0 + t * grid.w, py);
+        const ia = pxIdx(W, H, channels, x0 + (1 - t) * grid.w, py);
+        sd += 0.299 * data[id] + 0.587 * data[id + 1] + 0.114 * data[id + 2];
+        sa += 0.299 * data[ia] + 0.587 * data[ia + 1] + 0.114 * data[ia + 2];
+      }
+      diag.push({ d: sd / 17, a: sa / 17 });
     }
 
   const edges = [];
   for (let cy = 0; cy < rows; cy++)
     for (let cx = 1; cx < cols; cx++) {
       if (!inside(cx - 1, cy) || !inside(cx, cy)) continue;
-      edges.push({ key: `${cx},${cy},v`, dir: "v", cx, cy, ...measureEdge(px, "v", X(cx), Y(cy), grid.h, grid.w) });
+      edges.push({ key: `${cx},${cy},v`, dir: "v", cx, cy, ...measureEdge(data, W, H, channels, "v", X(cx), Y(cy), grid.h, grid.w) });
     }
   for (let cy = 1; cy < rows; cy++)
     for (let cx = 0; cx < cols; cx++) {
       if (!inside(cx, cy - 1) || !inside(cx, cy)) continue;
-      edges.push({ key: `${cx},${cy},h`, dir: "h", cx, cy, ...measureEdge(px, "h", X(cx), Y(cy), grid.w, grid.h) });
+      edges.push({ key: `${cx},${cy},h`, dir: "h", cx, cy, ...measureEdge(data, W, H, channels, "h", X(cx), Y(cy), grid.w, grid.h) });
     }
   return { cols, rows, cellPx: Math.min(grid.w, grid.h), cells, midThin, tri, diag, strip, bright, edges };
 }

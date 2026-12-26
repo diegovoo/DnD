@@ -9,7 +9,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeAtmos, atmosParams, lerpParams, isPlain, TIMES, WEATHERS } from "../public/js/atmos-core.js";
-import { flashAt, sceneLists } from "../public/js/atmos.js";
+import { flashAt, sceneLists, buildMasks } from "../public/js/atmos.js";
 import { normalizeMap } from "../public/js/schema.js";
 import * as F from "../public/js/forja-core.js";
 
@@ -101,4 +101,12 @@ test("el motor cabe en los móviles con pocos uniformes", async () => {
   const fits = v => { const c = capacity(v); return c.lights * 2 + c.zones * 2 + 30 <= v; };
   assert.ok(fits(64) && fits(128) && fits(224));
   assert.deepEqual(capacity(1024), { lights: 48, zones: 12 });
+});
+
+test("sin agua, lava ni salas las máscaras salen neutras de 1×1 sin tocar el lienzo", () => {
+  const m = buildMasks([{ k: "fire", x: 5, y: 5, r: 4, color: "#ff9933", s: 1 }], 60, 40);
+  assert.deepEqual([m.W, m.H, m.hasWater, m.hasLava], [1, 1, false, false]);
+  assert.deepEqual([...m.mask], [0, 0, 0, 0]);
+  assert.deepEqual([...m.aux], [128, 128, 0, 0]);
+  assert.deepEqual([...m.kind], [0, 0, 0, 255]);
 });

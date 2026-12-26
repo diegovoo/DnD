@@ -47,31 +47,100 @@ export function toGray(data, w, h, channels = 4) {
    que decide si partir o juntar casillas cuando son grandes. */
 export function lineProfile(g, w, h, axis, wide = false) {
   const n = axis === 0 ? w : h, m = axis === 0 ? h : w;
-  const at = axis === 0 ? (i, j) => g[j * w + i] : (i, j) => g[i * w + j];
   /* Estrecho: [1 2 −6 2 1], segunda derivada tras suavizar una vez con [1 2 1].
      Ancho: [1 2 −1 −4 −1 2 1], tras suavizar dos veces. */
-  const resp = wide
-    ? (i, j) => Math.abs(at(i - 3, j) + at(i + 3, j) + 2 * (at(i - 2, j) + at(i + 2, j))
-      - (at(i - 1, j) + at(i + 1, j)) - 4 * at(i, j)) / 4
-    : (i, j) => Math.abs(at(i - 2, j) + at(i + 2, j) + 2 * (at(i - 1, j) + at(i + 1, j)) - 6 * at(i, j)) / 4;
-  /* Umbral de recorte: percentil 90 de la respuesta, estimado con una muestra */
   const sample = [];
   const step = Math.max(1, Math.floor((n * m) / 40000));
-  for (let s = 0; s < n * m; s += step) {
-    const i = 3 + (s % (n - 6)), j = Math.floor(s / n) % m;
-    sample.push(resp(i, j));
+  const span = n - 6;
+  if (axis === 0) {
+    if (wide) {
+      for (let s = 0; s < n * m; s += step) {
+        const i = 3 + (s % span), row = (Math.floor(s / n) % m) * w;
+        sample.push(Math.abs(g[row + i - 3] + g[row + i + 3] + 2 * (g[row + i - 2] + g[row + i + 2])
+          - (g[row + i - 1] + g[row + i + 1]) - 4 * g[row + i]) * 0.25);
+      }
+    } else {
+      for (let s = 0; s < n * m; s += step) {
+        const i = 3 + (s % span), row = (Math.floor(s / n) % m) * w;
+        sample.push(Math.abs(g[row + i - 2] + g[row + i + 2] + 2 * (g[row + i - 1] + g[row + i + 1])
+          - 6 * g[row + i]) * 0.25);
+      }
+    }
+  } else {
+    const w2 = w * 2, w3 = w * 3;
+    if (wide) {
+      for (let s = 0; s < n * m; s += step) {
+        const idx = (3 + (s % span)) * w + (Math.floor(s / n) % m);
+        sample.push(Math.abs(g[idx - w3] + g[idx + w3] + 2 * (g[idx - w2] + g[idx + w2])
+          - (g[idx - w] + g[idx + w]) - 4 * g[idx]) * 0.25);
+      }
+    } else {
+      for (let s = 0; s < n * m; s += step) {
+        const idx = (3 + (s % span)) * w + (Math.floor(s / n) % m);
+        sample.push(Math.abs(g[idx - w2] + g[idx + w2] + 2 * (g[idx - w] + g[idx + w])
+          - 6 * g[idx]) * 0.25);
+      }
+    }
   }
   sample.sort((a, b) => a - b);
   const cap = Math.max(1, sample[Math.floor(sample.length * 0.9)] || 1);
+  const cap4 = cap * 4;
   const p = new Float64Array(n);
-  for (let j = 0; j < m; j++) {
-    for (let i = 3; i < n - 3; i++) {
-      const r = resp(i, j);
-      p[i] += r < cap ? r : cap;
+  if (axis === 0) {
+    const xEnd = w - 3;
+    if (wide) {
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 3; x < xEnd; x++) {
+          const idx = row + x;
+          let r = g[idx - 3] + g[idx + 3] + 2 * (g[idx - 2] + g[idx + 2]) - (g[idx - 1] + g[idx + 1]) - 4 * g[idx];
+          if (r < 0) r = -r;
+          p[x] += r < cap4 ? r : cap4;
+        }
+      }
+    } else {
+      for (let y = 0; y < h; y++) {
+        const row = y * w;
+        for (let x = 3; x < xEnd; x++) {
+          const idx = row + x;
+          let r = g[idx - 2] + g[idx + 2] + 2 * (g[idx - 1] + g[idx + 1]) - 6 * g[idx];
+          if (r < 0) r = -r;
+          p[x] += r < cap4 ? r : cap4;
+        }
+      }
+    }
+    const scale = 0.25 / m;
+    for (let x = 3; x < xEnd; x++) p[x] *= scale;
+  } else {
+    /* Recorrido por filas para no saltar de columna en columna en memoria */
+    const yEnd = h - 3, w2 = w * 2, w3 = w * 3, scale = 0.25 / m;
+    if (wide) {
+      for (let y = 3; y < yEnd; y++) {
+        const row = y * w;
+        let acc = 0;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          let r = g[idx - w3] + g[idx + w3] + 2 * (g[idx - w2] + g[idx + w2]) - (g[idx - w] + g[idx + w]) - 4 * g[idx];
+          if (r < 0) r = -r;
+          acc += r < cap4 ? r : cap4;
+        }
+        p[y] = acc * scale;
+      }
+    } else {
+      for (let y = 3; y < yEnd; y++) {
+        const row = y * w;
+        let acc = 0;
+        for (let x = 0; x < w; x++) {
+          const idx = row + x;
+          let r = g[idx - w2] + g[idx + w2] + 2 * (g[idx - w] + g[idx + w]) - 6 * g[idx];
+          if (r < 0) r = -r;
+          acc += r < cap4 ? r : cap4;
+        }
+        p[y] = acc * scale;
+      }
     }
   }
   p[0] = p[1] = p[2] = p[3]; p[n - 1] = p[n - 2] = p[n - 3] = p[n - 4];
-  for (let i = 0; i < n; i++) p[i] /= m;
   return p;
 }
 
@@ -115,34 +184,37 @@ function sampleAt(p, x) {
 }
 
 /* Amplitud de la transformada de Fourier en una frecuencia (ciclos/píxel),
-   con ventana de Hann para que los bordes no ensucien. */
-function amplitude(p, win, f) {
-  const n = p.length;
-  const c = Math.cos(2 * Math.PI * f), s = Math.sin(2 * Math.PI * f);
-  let re = 0, im = 0, cr = 1, ci = 0;
+   con Goertzel sobre la señal ya enventanada. */
+function amplitude(pw, f) {
+  const n = pw.length;
+  const w = 2 * Math.PI * f, c = Math.cos(w), s = Math.sin(w), coeff = 2 * c;
+  let s1 = 0, s2 = 0;
   for (let i = 0; i < n; i++) {
-    const v = p[i] * win[i];
-    re += v * cr; im -= v * ci;
-    const nr = cr * c - ci * s; ci = cr * s + ci * c; cr = nr;
+    const s0 = pw[i] + coeff * s1 - s2;
+    s2 = s1; s1 = s0;
   }
+  const re = s1 - s2 * c, im = s2 * s;
   return Math.hypot(re, im) / n;
 }
 
 function phaseAt(p, f) {
   let re = 0, im = 0;
+  const w = 2 * Math.PI * f;
   for (let i = 0; i < p.length; i++) {
-    re += p[i] * Math.cos(2 * Math.PI * f * i);
-    im -= p[i] * Math.sin(2 * Math.PI * f * i);
+    const a = w * i;
+    re += p[i] * Math.cos(a);
+    im -= p[i] * Math.sin(a);
   }
   return Math.atan2(im, re);
 }
 
 /* Espectro en una rejilla fina de frecuencias; luego se consulta interpolando */
 export function spectrum(p, fMax, df) {
-  const n = p.length, win = new Float64Array(n);
-  for (let i = 0; i < n; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (n - 1));
+  const n = p.length, pw = new Float64Array(n);
+  const k0 = (2 * Math.PI) / (n - 1);
+  for (let i = 0; i < n; i++) pw[i] = p[i] * (0.5 - 0.5 * Math.cos(k0 * i));
   const count = Math.ceil(fMax / df) + 2, A = new Float64Array(count);
-  for (let k = 0; k < count; k++) A[k] = amplitude(p, win, k * df);
+  for (let k = 0; k < count; k++) A[k] = amplitude(pw, k * df);
   return { A, df, at: f => sampleAt(A, f / df) };
 }
 

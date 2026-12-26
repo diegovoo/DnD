@@ -253,6 +253,9 @@ export class MapView {
     this._lag = 1;
     this._runsOf = new Map();                 // tiras de casillas ya calculadas, por lista
     this._textW = new Map();                  // anchos de nombres ya medidos
+    if (typeof document !== "undefined" && document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => this._textW.clear());
+    }
     this._known = memoOne(list => new Set(list || []));
 
     const redraw = () => this.draw();

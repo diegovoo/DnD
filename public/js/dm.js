@@ -1982,6 +1982,7 @@ function renderMap() {
   const pick = $("#mapPick", pane);
   const pickHtml = doc().maps.map(m => `<option value="${m.id}" ${m.id === map.id ? "selected" : ""}>${esc(m.name)}</option>`).join("");
   paintHTML(pick, pickHtml);
+  if (pick.value !== map.id) pick.value = map.id;
   if (tokenPop) requestAnimationFrame(placeTokenMenu);
   const roomCam = $("#roomCamBtn", pane);
   roomCam.setAttribute("aria-pressed", String(map.roomCamera));

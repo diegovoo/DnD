@@ -604,6 +604,7 @@ export class Atmos {
     const key = JSON.stringify(atmos || {});
     if (this.key === key) return;
     this.key = key;
+    this._view = null;
     const next = atmosParams(atmos);
     if (!this.cur) { this.cur = next; this.to = next; return; }
     this.from = this.cur; this.to = next; this.t0 = now;

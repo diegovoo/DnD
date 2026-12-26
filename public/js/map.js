@@ -1529,7 +1529,7 @@ export class MapView {
         pos = { x: pos.x + dx / d * far, y: pos.y + dy / d * far };
       }
       const span = g.cell * footprint(c);
-      const px0 = X(pos.x), py0 = Y(pos.y), pad = span * 1.6;
+      const px0 = X(pos.x), py0 = Y(pos.y), pad = Math.max(span * 1.6, c.light && map.dark ? c.light * g.cell : 0);
       const inView = px0 + span + pad >= 0 && py0 + span + pad >= 0 && px0 - pad <= g.W && py0 - pad <= g.H;
       if (!c.memory) {
         drawn.set(c.id, { cx: px0 + span / 2, cy: py0 + span / 2, r: span * 0.4, color: c.color });

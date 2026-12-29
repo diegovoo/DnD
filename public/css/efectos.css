@@ -3,10 +3,7 @@
    con «reducir movimiento» el JavaScript no crea los momentos y lo de aquí
    se queda en fundidos. */
 
-@font-face { font-family: "Grenze Gotisch"; font-style: normal; font-weight: 100 900; font-display: swap; src: url(../fonts/grenze.woff2) format("woff2"); }
-
 :root {
-  --display: "Grenze Gotisch", "Roboto", serif;
   --out: cubic-bezier(.23, 1, .32, 1);
   --inout: cubic-bezier(.77, 0, .175, 1);
 }
@@ -109,11 +106,8 @@
 
 /* ---------- La letra de Mesa ----------
    Los nombres propios (la mesa, quien juega, las ventanas) van en Grenze;
-   los números y los textos, en la de siempre. */
-.brand h1, .modal header h2, .sheet-head h2, .tb-name b, .card .id b, .hs-id h2, .handout span { font-family: var(--display); font-weight: 600; letter-spacing: 0; text-transform: none; }
-.brand h1 { font-size: 30px; line-height: 1; color: #f3dca8; }
-.modal header h2 { font-size: 26px; line-height: 1; }
-.card .id b { font-size: 23px; line-height: 1.05; } .tb-name b { font-size: clamp(32px, 3vw, 52px); }
+   los números y los textos, en Roboto. */
+.hs-id h2, .handout span { font-family: var(--display); font-weight: 600; letter-spacing: 0; text-transform: none; }
 
 /* ---------- El tacto ---------- */
 .btn, .icon-btn, .chip, .die, .tool-set button, .tabs button, .tabbar button, .pick, .atk, .turn, .menu-item, .choice {
@@ -121,28 +115,18 @@
 .btn:active, .chip:active, .tool-set button:active, .pick:active, .atk:active, .menu-item:active, .choice:active { transform: scale(.97); }
 .icon-btn:active, .die:active { transform: scale(.93); }
 
-/* La raya de la barra de abajo se desliza a la pestaña elegida */
-.tabbar::before { content: ""; position: absolute; top: -1px; left: 0; height: 3px; width: 25%; background: linear-gradient(90deg, transparent, #ffd27f 22% 78%, transparent); box-shadow: 0 0 14px rgba(255, 200, 110, .7); transition: transform .28s var(--inout); pointer-events: none; }
-.tabbar:has(> :nth-child(3):last-child)::before { width: 33.333%; } .tabbar:has(> :nth-child(5):last-child)::before { width: 20%; }
-.tabbar:has(> :nth-child(2)[aria-selected="true"])::before { transform: translateX(100%); } .tabbar:has(> :nth-child(3)[aria-selected="true"])::before { transform: translateX(200%); }
-.tabbar:has(> :nth-child(4)[aria-selected="true"])::before { transform: translateX(300%); } .tabbar:has(> :nth-child(5)[aria-selected="true"])::before { transform: translateX(400%); }
-.tabbar button[aria-selected="true"] { box-shadow: none; }
-.tabbar button .ico { transition: transform .24s var(--out); } .tabbar button[aria-selected="true"] .ico { transform: translateY(-2px) scale(1.12); }
-
 /* Un golpe enciende la barra de vida antes de que baje */
 .bar { position: relative; }
 .bar::after { content: ""; position: absolute; inset: 0; border-radius: inherit; background: #fff; opacity: 0; pointer-events: none; }
 [data-flash].hurt .bar::after { animation: bar-lit .5s var(--out); } [data-flash].healed .bar::after { background: #a9f0b2; animation: bar-lit .7s var(--out); }
 @keyframes bar-lit { from { opacity: .95; } }
-.bar i.bad { animation: bar-low 1.5s ease-in-out infinite; }
-@keyframes bar-low { 50% { opacity: .6; } }
+.bar i.bad { opacity: .82; }
 
 /* Las ventanas llegan con algo más de cuerpo */
 @media (min-width: 701px) { .modal, .modal.wide { animation: modal-land .28s var(--out) both; } }
 @keyframes modal-land { from { opacity: 0; transform: translateY(18px) scale(.965); } }
-.modal header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -2px; height: 2px; background: linear-gradient(90deg, var(--accent), #ffe3a3 50%, var(--accent)); transform-origin: 0 50%; animation: vfx-line .55s var(--out) .06s both; pointer-events: none; }
+.modal header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: linear-gradient(90deg, transparent, var(--accent-line) 18%, var(--accent-line) 82%, transparent); pointer-events: none; }
 .modal header { position: relative; }
-@keyframes vfx-line { from { transform: scaleX(0); } }
 @media (max-width: 700px) { .modal header { position: sticky; } }
 
 @media (hover: hover) and (pointer: fine) {
@@ -154,7 +138,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .vfx-banner, .vfx-ko, .vfx-turn, .vfx-level, .vfx-sky { display: none; }
-  .modal header::after, .bar::after, .bar i.bad { animation: none !important; }
+  .modal header::after, .bar::after { animation: none !important; }
   .card:hover, .die:hover, .btn:active, .icon-btn:active { transform: none !important; }
 }
 
@@ -165,13 +149,17 @@
 .bd-hub-head h3, .bd-hero h3 { font-family: var(--display); font-weight: 600; letter-spacing: 0; }
 .bd-hub-head h3 { font-size: clamp(26px, 3.4vw, 38px); }
 
-/* La barra de arriba del DM: Mesa, la campaña y si está abierta. Verde con la
-   partida en marcha; parda, con su aviso, mientras se prepara. */
+/* La barra de arriba del DM: Mesa, la campaña y si está abierta. Cuero
+   oscuro cálido; con la partida en marcha, un punto verde sereno. */
 .titlebar {
   position: sticky; top: 0; z-index: 31; flex: none; min-height: 40px; display: flex; align-items: center; gap: 14px;
   padding-left: clamp(12px, 2.2vw, 42px); background: linear-gradient(180deg, #2f2a1f, #262219); border-bottom: 1px solid var(--accent-line); transition: background-color .3s ease;
 }
-.titlebar.live { background: linear-gradient(180deg, #17563a, #0f4029); border-bottom-color: #2f7a55; }
+.titlebar.live { background: linear-gradient(180deg, #2b2219, #1f1811); border-bottom-color: var(--accent-line); }
+.titlebar.live .brand h1::after {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-left: 9px; vertical-align: middle;
+  border-radius: 50%; background: var(--moss); box-shadow: 0 0 0 2px rgba(111, 143, 90, .22);
+}
 .titlebar::after { content: ""; flex: 1 1 0; min-width: var(--wc, 0px); }
 .titlebar .brand { flex: 1 1 0; min-width: 0; align-items: center; }
 .titlebar .brand h1 { font-size: 25px; }

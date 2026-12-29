@@ -148,3 +148,39 @@ test("polígonos y cuevas con rugosidad se rasterizan igual recortados que enter
   assert.equal(F.floorAt(d, 10, 8), true);
   assert.equal(F.floorAt(d, 26, 2), false);
 });
+
+test("una mancha pequeña en un plano enorme no difumina el plano entero", async () => {
+  const had = globalThis.document, created = [];
+  const ctxOf = cv => ({
+    canvas: cv, fillStyle: "", strokeStyle: "", lineWidth: 1, lineCap: "butt", lineJoin: "miter",
+    globalAlpha: 1, globalCompositeOperation: "source-over",
+    save() {}, restore() {}, translate() {}, scale() {}, drawImage() {}, fillRect() {}, clearRect() {},
+    beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, fill() {}, stroke() {}, strokeRect() {},
+    createImageData: (w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    getImageData: (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+    putImageData() {}, createPattern: () => ({})
+  });
+  globalThis.document = { createElement: () => {
+    const cv = { width: 0, height: 0, _ctx: null, getContext() { return this._ctx || (this._ctx = ctxOf(this)); } };
+    created.push(cv);
+    return cv;
+  } };
+  let blendMax = 0, waterMax = 0;
+  try {
+    const { blend, water } = await import("../public/js/forja-real.js");
+    const d = F.newDesign({ cols: 100, rows: 100 });
+    const main = ctxOf({ width: 7000, height: 7000 });
+    const box = { x: 50, y: 50, w: 4, h: 4 };
+    const paint = x => x.fillRect(50, 50, 4, 4);
+    blend(main, d, 70, "grass", paint, { box, soft: 0.34 });
+    blendMax = Math.max(...created.map(c => c.width * c.height));
+    created.length = 0;
+    water(main, d, 70, { water: "#4a7f95", waterMotion: "sea" }, paint, { box, reach: 1.1 });
+    waterMax = Math.max(...created.map(c => c.width * c.height));
+  } finally {
+    if (had === undefined) delete globalThis.document; else globalThis.document = had;
+  }
+  /* El plano a 100×100 y 70 ppp tendría máscaras de casi un megapíxel */
+  assert.ok(blendMax > 0 && blendMax < 400000, `terreno: ${blendMax} px`);
+  assert.ok(waterMax > 0 && waterMax < 400000, `agua: ${waterMax} px`);
+});

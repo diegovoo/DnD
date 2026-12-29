@@ -460,16 +460,27 @@ function hatchCanvas(W, H, ppc, color, seed = 11) {
   return c;
 }
 
-/* Puntitos y vetas del suelo, para que no parezca plano */
+/* Puntitos y vetas del suelo, para que no parezca plano. Se pintan una vez
+   en un lienzo aparte: son miles de puntitos que no cambian entre repintados. */
+const dotCache = new Map();
 function texture(ctx, W, H, ppc, amount, seed = 3) {
   if (!amount) return;
-  const R = rng(seed);
-  const n = Math.round((W * H) / (ppc * ppc) * 10 * amount);
-  for (let i = 0; i < n; i++) {
-    ctx.fillStyle = R() < 0.5 ? `rgba(0,0,0,${0.04 + R() * 0.08})` : `rgba(255,255,255,${0.03 + R() * 0.05})`;
-    const r = ppc * (0.02 + R() * 0.05);
-    ctx.fillRect(R() * W, R() * H, r, r);
+  const key = [W, H, ppc, amount, seed].join("|");
+  let c = dotCache.get(key);
+  if (!c) {
+    c = document.createElement("canvas");
+    c.width = W; c.height = H;
+    const x = c.getContext("2d"), R = rng(seed);
+    const n = Math.round((W * H) / (ppc * ppc) * 10 * amount);
+    for (let i = 0; i < n; i++) {
+      x.fillStyle = R() < 0.5 ? `rgba(0,0,0,${0.04 + R() * 0.08})` : `rgba(255,255,255,${0.03 + R() * 0.05})`;
+      const r = ppc * (0.02 + R() * 0.05);
+      x.fillRect(R() * W, R() * H, r, r);
+    }
+    if (dotCache.size > 6) dotCache.delete(dotCache.keys().next().value);
+    dotCache.set(key, c);
   }
+  ctx.drawImage(c, 0, 0);
 }
 
 /* opts: ppc (píxeles por casilla), grid (forzar o quitar), hideLayer (id),
@@ -494,6 +505,16 @@ export function renderDesign(ctx, design, opts = {}) {
 }
 
 const lineOf = it => (it.smooth ? smoothPath(it.points, false, 6) : it.points);
+
+/* La caja que cubre toda el agua de una vez, para no pintar y desenfocar el
+   plano entero cuando el agua es un estanque o un río pequeño */
+function waterBounds(loops, rivers) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const add = (x, y, pad = 0) => { x0 = Math.min(x0, x - pad); y0 = Math.min(y0, y - pad); x1 = Math.max(x1, x + pad); y1 = Math.max(y1, y + pad); };
+  for (const l of loops) for (const [x, y] of l) add(x, y);
+  for (const it of rivers) { const h = it.width / 2; for (const [x, y] of lineOf(it)) add(x, y, h); }
+  return Number.isFinite(x0) ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
 
 function renderReal(ctx, design, st, items, ppc, { grid, live }) {
   const W = design.cols * ppc, H = design.rows * ppc, s = solve(design);
@@ -539,7 +560,7 @@ function renderReal(ctx, design, st, items, ppc, { grid, live }) {
     real.water(ctx, design, ppc, st, x => {
       if (s.waterLoops.length) fillLoops(x, s.waterLoops);
       for (const it of rivers) strokeLine(it)(x);
-    }, { reach: rivers.length && !s.waterLoops.length ? 0.6 : 0.9 });
+    }, { reach: rivers.length && !s.waterLoops.length ? 0.6 : 0.9, box: waterBounds(s.waterLoops, rivers) });
   }
   for (const [layer, it] of items) {
     if (it.type !== "path" || it.points.length < 2 || it.mat === "river") continue;

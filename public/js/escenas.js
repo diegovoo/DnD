@@ -155,16 +155,23 @@ export function createScenes(canvas, { still = false, onFail = () => {}, onShow 
 
   let now = "", before = "", next = "", mixAt = 0, mixMs = 1500, clock = 11, last = 0;
   let scale = 1, budget = HOLGURA, focusX = 0, focusTo = 0, dimTo = 1, dim = 1;
-  let mx = 0, my = 0, tx = 0, ty = 0, launchAt = 0, launchMs = 0, raf = 0, paused = false, dead = false, slow = 0, quick = 0, frames = 0;
+  let mx = 0, my = 0, tx = 0, ty = 0, launchAt = 0, launchMs = 0, raf = 0, timer = 0, paused = false, dead = false, slow = 0, quick = 0, frames = 0;
+  let cssW = 0, cssH = 0;
   /* Lo que cuesta cada escena en este aparato, en ms por megapíxel; quiet: se queda en foto */
   const cost = new Map(); let area = 1, top = 1, quiet = false, retry = 0;
 
-  function size() {
-    const dpr = Math.min(devicePixelRatio || 1, 1.5), w = Math.max(2, Math.round(canvas.clientWidth * dpr)), h = Math.max(2, Math.round(canvas.clientHeight * dpr));
+  /* Las medidas CSS del lienzo se leen al redimensionar, no en cada fotograma */
+  function measure() {
+    cssW = canvas.clientWidth || 0; cssH = canvas.clientHeight || 0;
+    const dpr = Math.min(devicePixelRatio || 1, 1.5), w = Math.max(2, Math.round(cssW * dpr)), h = Math.max(2, Math.round(cssH * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     /* Las fotos miden 1920: pintar a más no enseña nada nuevo */
-    if (canvas.clientWidth) { area = canvas.clientWidth * canvas.clientHeight / 1e6; top = Math.min(1, 1920 / canvas.clientWidth); }
-    return [w, h];
+    if (cssW) { area = cssW * cssH / 1e6; top = Math.min(1, 1920 / cssW); }
+  }
+  function size() {
+    if (!cssW || !cssH) measure();
+    const dpr = Math.min(devicePixelRatio || 1, 1.5);
+    return [Math.max(2, Math.round(cssW * dpr)), Math.max(2, Math.round(cssH * dpr))];
   }
   function target(t, w, h) {
     if (t.w === w && t.h === h) return;
@@ -213,6 +220,7 @@ export function createScenes(canvas, { still = false, onFail = () => {}, onShow 
     cost.set(id, Math.min(...[0, 1, 2].map(() => weigh(id, w, h)).slice(1)));
   }
   function rest() {
+    stop();
     quiet = true; mixAt = 0; before = "";
     onShow(now, false);
     /* Pudo pillar al equipo ocupado: otras dos oportunidades */
@@ -245,7 +253,7 @@ export function createScenes(canvas, { still = false, onFail = () => {}, onShow 
     raf = 0;
     if (dead || paused || quiet || document.hidden || !now) return;
     const busy = mixAt || launchAt, moving = Math.abs(tx - mx) + Math.abs(ty - my) > .02;
-    if (!busy && !moving && at - last < 30) { raf = requestAnimationFrame(tick); return; }
+    if (!busy && !moving && at - last < 30) { schedule(30 - (at - last)); return; }
     const gap = at - last;
     last = at;
     const dt = Math.min(.1, gap / 1000);
@@ -255,11 +263,40 @@ export function createScenes(canvas, { still = false, onFail = () => {}, onShow 
     try { paint(at); } catch (e) { fail(e); return; }
     if (++frames > 6 && gap < 1000 && !busy) {
       /* Llega tarde aunque la medida diga que puede: hay algo más usando la gráfica, así que se pide menos */
-      if (gap > 48) { quick = 0; if (++slow > 5) { slow = 0; if (scale <= MINIMA * top && gap > 90) return rest(); budget = Math.max(3, budget * .7); fit(); } }
+      if (gap > 48) {
+        quick = 0;
+        if (++slow > 5) {
+          slow = 0;
+          if (scale <= MINIMA * top && gap > 90) return rest();
+          /* Solo se vuelve a medir si los fotogramas empeoran (calor, otra
+             tarea en la gráfica): en reposo no se llama a readPixels. */
+          try { const t = targets[0]; cost.set(now, (cost.get(now) + weigh(now, t.w, t.h)) / 2); } catch (e) { fail(e); return; }
+          budget = Math.max(3, budget * .7);
+          if (!fit()) return rest();
+        }
+      }
       else { slow = 0; if (++quick > 600 && budget < HOLGURA) { quick = 0; budget = Math.min(HOLGURA, budget * 1.2); } }
-      if (frames % 150 === 0) { try { const t = targets[0]; cost.set(now, (cost.get(now) + weigh(now, t.w, t.h)) / 2); } catch (e) { fail(e); return; } if (!fit()) return rest(); }
     }
-    raf = requestAnimationFrame(tick);
+    schedule(0);
+  }
+  function stop() {
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    raf = 0;
+    clearTimeout(timer); timer = 0;
+    clearTimeout(wake.t);
+  }
+  function schedule(delay = 0) {
+    if (dead || paused || quiet || document.hidden || !now) return;
+    clearTimeout(timer); timer = 0;
+    if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(raf);
+    raf = 0;
+    const go = () => {
+      timer = 0;
+      if (dead || paused || quiet || document.hidden || !now) return;
+      raf = requestAnimationFrame(tick);
+    };
+    if (delay > 0) timer = setTimeout(go, delay);
+    else raf = requestAnimationFrame(tick);
   }
   const wake = () => {
     if (dead || !now) return;
@@ -267,19 +304,26 @@ export function createScenes(canvas, { still = false, onFail = () => {}, onShow 
     if (quiet) return;
     /* Se cargó en pausa: aún no se sabe lo que cuesta */
     if (!cost.has(now) && sets.has(now)) { try { measure(now); } catch (e) { return fail(e); } if (!fit()) return rest(); }
-    if (!raf && !document.hidden) { last = performance.now() - 33; raf = requestAnimationFrame(tick); }
+    if (!raf && !timer && !document.hidden) { last = performance.now() - 33; schedule(0); }
   };
   function fail(e) { if (dead) return; dead = true; console.warn("Escena:", e && e.message); onFail(e); }
 
   const move = e => { if (e.pointerType === "touch") return; tx = (e.clientX / innerWidth - .5) * 2; ty = -(e.clientY / innerHeight - .5) * 2; };
-  const lost = e => { e.preventDefault(); cancelAnimationFrame(raf); raf = 0; };
+  const lost = e => { e.preventDefault(); stop(); };
   const back = () => { try { setup(); const id = next || now; now = ""; before = ""; next = ""; show(id, { instant: true }); } catch (e) { fail(e); } };
+  const onResize = () => { measure(); stop(); wake(); };
+  const onVisibility = () => { if (document.hidden) stop(); else wake(); };
+  let ro = null;
+  if (typeof ResizeObserver !== "undefined") {
+    try { ro = new ResizeObserver(() => { measure(); stop(); wake(); }); ro.observe(canvas); } catch { ro = null; }
+  }
   addEventListener("pointermove", move, { passive: true });
-  addEventListener("resize", wake);
-  document.addEventListener("visibilitychange", wake);
+  addEventListener("resize", onResize);
+  document.addEventListener("visibilitychange", onVisibility);
   canvas.addEventListener("webglcontextlost", lost);
   canvas.addEventListener("webglcontextrestored", back);
   try { setup(); } catch (e) { dead = true; console.warn("Escena:", e.message); return null; }
+  measure();
 
   async function show(id, { instant = false } = {}) {
     if (dead || !ESCENAS[id] || id === next) return;
@@ -290,6 +334,7 @@ export function createScenes(canvas, { still = false, onFail = () => {}, onShow 
     if (dead || next !== id || !sets.has(id)) return;
     try { await program(id); } catch (e) { return fail(e); }
     if (dead || next !== id || !sets.has(id) || !programs.has(id)) return;
+    measure();
     try { if (!still && !paused && !cost.has(id)) measure(id); } catch (e) { return fail(e); }
     next = "";
     before = instant || still || paused || quiet ? "" : now;
@@ -307,17 +352,18 @@ export function createScenes(canvas, { still = false, onFail = () => {}, onShow 
     focus(x) { focusTo = x; if (!frames) focusX = x; wake(); },
     dim(v) { dimTo = v; wake(); },
     launch(ms = 1500) { if (still || paused || dead) return; launchAt = performance.now(); launchMs = ms; wake(); },
-    pause(on) { paused = on; if (!on) wake(); },
+    pause(on) { paused = on; if (on) stop(); else wake(); },
     /* Para las pruebas y las capturas */
-    freeze(t, k = 1) { clock = t; scale = k; paused = true; mixAt = 0; before = ""; focusX = focusTo; dim = dimTo; paint(performance.now()); },
+    freeze(t, k = 1) { clock = t; scale = k; paused = true; stop(); mixAt = 0; before = ""; focusX = focusTo; dim = dimTo; paint(performance.now()); },
     get scale() { return scale; },
     get showing() { return now; },
     destroy() {
       dead = true;
-      cancelAnimationFrame(raf);
+      stop();
+      if (ro) ro.disconnect();
       removeEventListener("pointermove", move);
-      removeEventListener("resize", wake);
-      document.removeEventListener("visibilitychange", wake);
+      removeEventListener("resize", onResize);
+      document.removeEventListener("visibilitychange", onVisibility);
       canvas.removeEventListener("webglcontextlost", lost);
       canvas.removeEventListener("webglcontextrestored", back);
       const x = gl.getExtension("WEBGL_lose_context");

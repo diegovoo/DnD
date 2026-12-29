@@ -118,6 +118,28 @@ function canvas(w, h) {
   c.width = w; c.height = h;
   return c;
 }
+/* Degradados radiales ya pintados en un lienzo aparte: dibujar una imagen
+   escalada es mucho más barato que crear un degradado nuevo cada fotograma. */
+const radialSprites = new Map();
+function radialSprite(key, stops) {
+  let s = radialSprites.get(key);
+  if (s) return s;
+  const S = 64, c = canvas(S, S), x = c.getContext("2d");
+  const g = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+  for (const [at, col] of stops) g.addColorStop(at, col);
+  x.fillStyle = g; x.fillRect(0, 0, S, S);
+  if (radialSprites.size > 96) radialSprites.delete(radialSprites.keys().next().value);
+  radialSprites.set(key, c);
+  return c;
+}
+const lightSprite = (kind, hex, stops) => radialSprite(kind + "|" + hex, stops.map(([at, a]) => [at, rgba(hex, a)]));
+const flameSprites = [];
+function flameSprite(bucket) {
+  if (flameSprites[bucket]) return flameSprites[bucket];
+  const ph = (bucket + 0.5) / 8, col = `rgb(255,${Math.round(225 - 130 * ph)},${Math.round(130 * (1 - ph))})`;
+  return (flameSprites[bucket] = radialSprite(`flame|${bucket}`, [[0, col], [1, "rgba(200,40,0,0)"]]));
+}
+const warmFlames = () => { for (let i = 0; i < 8; i++) if (!flameSprites[i]) flameSprite(i); };
 
 /* Destellos del agua: trazos claros y curvos en un azulejo que se repite.
    Dos capas que se mueven en sentidos distintos dan el rielar. */
@@ -330,22 +352,21 @@ function drawFire(ctx, fx, t, cell) {
   const seed = fx.x * 13.1 + fx.y * 7.7;
   const f = wobble(t * 2.2, seed);                     // -1..1
   const r = fx.r * (0.94 + 0.06 * f);
+  const a = 0.13 + 0.07 * f;
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  const g = ctx.createRadialGradient(fx.x, fx.y, 0, fx.x, fx.y, r);
-  const a = 0.13 + 0.07 * f;
-  g.addColorStop(0, rgba(fx.color, a + 0.08)); g.addColorStop(0.45, rgba(fx.color, a * 0.6)); g.addColorStop(1, rgba(fx.color, 0));
-  ctx.fillStyle = g;
-  ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = a + 0.08;
+  ctx.drawImage(lightSprite("fire", fx.color, [[0, 1], [0.45, 0.6], [1, 0]]), fx.x - r, fx.y - r, r * 2, r * 2);
   if (fx.s > 0 && cell * fx.s > 10) {
+    warmFlames();
     /* Bocanadas de fuego que suben y se encogen: blancas abajo, rojas arriba */
     for (let i = 0; i < 9; i++) {
       const ph = (t * (1.1 + hash(i, seed) * 0.7) + hash(i, seed + 5)) % 1, s = fx.s * 0.24 * (1 - ph * 0.75);
       const px = fx.x + (hash(i, seed + 6) - 0.5) * fx.s * 0.22 * (1 - ph) + wobble(t * 4, seed + i) * fx.s * 0.05 * ph, py = fx.y + fx.s * (0.08 - ph * 0.42);
-      const f = ctx.createRadialGradient(px, py, 0, px, py, s);
-      f.addColorStop(0, `rgba(255,${Math.round(225 - 130 * ph)},${Math.round(130 * (1 - ph))},${0.6 * (1 - ph)})`); f.addColorStop(1, "rgba(200,40,0,0)");
-      ctx.fillStyle = f; ctx.fillRect(px - s, py - s, s * 2, s * 2);
+      ctx.globalAlpha = 0.6 * (1 - ph);
+      ctx.drawImage(flameSprite(Math.min(7, Math.floor(ph * 8))), px - s, py - s, s * 2, s * 2);
     }
+    ctx.globalAlpha = 1;
     /* Pavesas */
     for (let i = 0; i < 7; i++) {
       const ph = (t * (0.35 + hash(i, seed) * 0.3) + hash(i, seed + 1)) % 1;
@@ -363,17 +384,15 @@ function drawPulse(ctx, fx, t) {
   const r = fx.r * (0.85 + 0.15 * k);
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  const g = ctx.createRadialGradient(fx.x, fx.y, 0, fx.x, fx.y, r);
-  g.addColorStop(0, rgba(fx.color, 0.12 + 0.16 * k)); g.addColorStop(1, rgba(fx.color, 0));
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(fx.x, fx.y, r, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 0.12 + 0.16 * k;
+  ctx.drawImage(lightSprite("pulse", fx.color, [[0, 1], [1, 0]]), fx.x - r, fx.y - r, r * 2, r * 2);
   ctx.restore();
 }
 
 function drawLamp(ctx, fx) {
   ctx.globalCompositeOperation = "lighter";
-  const g = ctx.createRadialGradient(fx.x, fx.y, 0, fx.x, fx.y, fx.r);
-  g.addColorStop(0, rgba(fx.color, 0.2)); g.addColorStop(0.5, rgba(fx.color, 0.08)); g.addColorStop(1, rgba(fx.color, 0));
-  ctx.fillStyle = g; ctx.fillRect(fx.x - fx.r, fx.y - fx.r, fx.r * 2, fx.r * 2);
+  ctx.globalAlpha = 0.2;
+  ctx.drawImage(lightSprite("lamp", fx.color, [[0, 1], [0.5, 0.4], [1, 0]]), fx.x - fx.r, fx.y - fx.r, fx.r * 2, fx.r * 2);
 }
 
 /* Niebla, bruma y humo: bocanadas que se desplazan dentro de su zona y se

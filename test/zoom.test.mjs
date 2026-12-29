@@ -792,3 +792,62 @@ test("fitZoom olvida la cámara vieja y aterriza en el personaje", () => {
   v.draw();
   assert.ok(Math.abs(v._geom.cx - 25.5) < 1, `centro ${v._geom.cx}, sin barrido desde el sitio viejo`);
 });
+
+test("con el movimiento desactivado el jugador no arrastra su ficha ni mueve tocando el suelo", () => {
+  let moves = 0, tokens = 0;
+  const d = conGestos({ opts: { onMove: () => moves++, onToken: () => tokens++ } });
+  d.v.data.session = { ...d.v.data.session, allowPlayerMove: false };
+  assert.equal(d.v.canDrag(foco[0]), false, "la ficha propia no se puede arrastrar");
+
+  /* Tocar el suelo vacío no pide mover: no hay fantasma ni error del servidor */
+  d.handlers.pointerdown(d.ev("mouse", 1, 667, 400));
+  d.handlers.pointerup(d.ev("mouse", 1, 667, 400));
+  assert.equal(moves, 0);
+
+  /* Tocar la ficha propia sigue sirviendo para elegirla o apuntar */
+  d.handlers.pointerdown(d.ev("mouse", 2, 600, 400));
+  d.handlers.pointerup(d.ev("mouse", 2, 600, 400));
+  assert.equal(tokens, 1);
+
+  /* Arrastrarla tampoco crea el fantasma optimista de 1,5 s */
+  d.handlers.pointerdown(d.ev("mouse", 3, 600, 400));
+  d.handlers.pointermove(d.ev("mouse", 3, 667, 400));
+  d.handlers.pointerup(d.ev("mouse", 3, 667, 400));
+  assert.equal(moves, 0);
+  assert.equal(tokens, 1, "el arrastre no cuenta como toque");
+  assert.equal(d.v.drag, null);
+  assert.equal(d.v._held.size, 0);
+
+  /* Con permiso, lo mismo sí mueve */
+  let libres = 0;
+  const l = conGestos({ opts: { onMove: () => libres++ } });
+  l.v.data.session = { ...l.v.data.session, allowPlayerMove: true };
+  assert.equal(l.v.canDrag(foco[0]), true);
+  l.handlers.pointerdown(l.ev("mouse", 1, 667, 400));
+  l.handlers.pointerup(l.ev("mouse", 1, 667, 400));
+  assert.equal(libres, 1);
+
+  /* El DM siempre puede arrastrar, aunque el ajuste esté desactivado */
+  const dm = conGestos({ mode: "dm" });
+  dm.v.data.session = { ...dm.v.data.session, allowPlayerMove: false };
+  assert.equal(dm.v.canDrag(foco[0]), true);
+});
+
+test("un aviso que solo cambia la charla no repinta el tablero", () => {
+  const v = vista({ map: mapa(), chars: foco, session: { focusId: "p1" }, you: "p1" });
+  let draws = 0;
+  v.draw = () => { draws++; v._geom = v.geometry(); };
+  v.set({ map: mapa(), chars: foco, session: { focusId: "p1" }, log: [{ id: "l1", text: "hola" }], you: "p1" });
+  assert.equal(draws, 1, "el primer aviso pinta");
+  v.set({ map: mapa(), chars: foco.map(c => ({ ...c })), session: { focusId: "p1" }, log: [{ id: "l2", text: "otra" }], you: "p1" });
+  assert.equal(draws, 1, "solo cambió la charla");
+  v.set({ map: mapa(), chars: [{ ...foco[0], mx: 21 }], session: { focusId: "p1" }, you: "p1" });
+  assert.equal(draws, 2, "mover una ficha sí repinta");
+});
+
+test("set conserva la lista de explorado si no cambia su contenido", () => {
+  const v = vista({ map: mapa({ explored: ["1,1", "2,1"] }), chars: foco, session: { focusId: "p1" } });
+  const before = v.data.map.explored;
+  v.set({ map: mapa({ explored: ["1,1", "2,1"] }), chars: foco, session: { focusId: "p1" } });
+  assert.equal(v.data.map.explored, before);
+});

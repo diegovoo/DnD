@@ -405,28 +405,62 @@ function smoothLine(points, steps = 6) {
   return out;
 }
 
+const maskPool = [];
+const MAX_MASK_PIXELS = 1e6, MAX_MASK_SIDE = 2048;
+function maskCanvas(index, W, H, S) {
+  let c = maskPool[index];
+  if (!c) { c = document.createElement("canvas"); maskPool[index] = c; }
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.setTransform(1, 0, 0, 1, 0, 0);
+  x.globalCompositeOperation = "source-over";
+  x.globalAlpha = 1;
+  if (typeof x.clearRect === "function") x.clearRect(0, 0, W, H);
+  else c.width = W;
+  x.lineCap = "butt"; x.lineJoin = "miter"; x.lineWidth = 1;
+  x.setTransform(S, 0, 0, S, 0, 0);
+  return x;
+}
 export function buildMasks(fx, cols, rows) {
-  const S = Math.max(4, Math.min(12, Math.floor(2048 / Math.max(cols, rows))));
-  const W = cols * S, H = rows * S;
-  const cv = () => { const c = document.createElement("canvas"); c.width = W; c.height = H; const x = c.getContext("2d", { willReadFrequently: true }); x.setTransform(S, 0, 0, S, 0, 0); return [c, x]; };
+  let S = Math.max(4, Math.min(12, Math.floor(MAX_MASK_SIDE / Math.max(cols, rows))));
+  const cells = Math.max(1, cols * rows), maxS = Math.floor(Math.sqrt(MAX_MASK_PIXELS / cells));
+  if (S > maxS) S = Math.max(1, maxS);
+  const W = Math.max(1, cols * S), H = Math.max(1, rows * S);
   const loops = (x, ls, close = true) => { x.beginPath(); for (const l of ls) { l.forEach(([a, b], i) => (i ? x.lineTo(a, b) : x.moveTo(a, b))); if (close) x.closePath(); } };
-  const [, wx] = cv(), [, ix] = cv(), [, lx] = cv(), [, fxc] = cv(), [, sx] = cv(), [, px] = cv();
-  sx.fillStyle = "#fff"; px.fillStyle = "#fff";
-  wx.fillStyle = "#fff"; ix.fillStyle = "#fff"; lx.fillStyle = "#fff";
-  fxc.fillStyle = "rgb(128,128,0)"; fxc.fillRect(0, 0, cols, rows);
-  let hasWater = false, hasLava = false, color = null;
+  let hasWater = false, hasLava = false, hasMask = false, hasSea = false, hasSwamp = false, hasRiver = false, hasCover = false, color = null;
   for (const f of fx) {
     if (f.k === "water") {
-      loops(wx, f.loops); wx.fill("evenodd"); hasWater = true; color = color || f.color;
+      hasWater = true; color = color || f.color;
+      if (f.mode === "sea") hasSea = true;
+      if (f.mode === "swamp") hasSwamp = true;
+    } else if (f.k === "mask") hasMask = true;
+    else if (f.k === "lava") hasLava = true;
+    else if (f.k === "cover") hasCover = true;
+  }
+  for (const f of fx) if (f.k === "river") { hasWater = true; hasRiver = true; color = color || f.color; }
+  let slot = 0;
+  const wx = hasWater ? maskCanvas(slot++, W, H, S) : null;
+  const ix = hasMask ? maskCanvas(slot++, W, H, S) : null;
+  const lx = hasLava ? maskCanvas(slot++, W, H, S) : null;
+  const fxc = hasRiver ? maskCanvas(slot++, W, H, S) : null;
+  const sx = hasSea ? maskCanvas(slot++, W, H, S) : null;
+  const px = hasSwamp ? maskCanvas(slot++, W, H, S) : null;
+  if (wx) wx.fillStyle = "#fff";
+  if (ix) ix.fillStyle = "#fff";
+  if (lx) lx.fillStyle = "#fff";
+  if (sx) sx.fillStyle = "#fff";
+  if (px) px.fillStyle = "#fff";
+  if (fxc) { fxc.fillStyle = "rgb(128,128,0)"; fxc.fillRect(0, 0, cols, rows); }
+  for (const f of fx) {
+    if (f.k === "water") {
+      loops(wx, f.loops); wx.fill("evenodd");
       if (f.mode === "sea") { loops(sx, f.loops); sx.fill("evenodd"); }
       if (f.mode === "swamp") { loops(px, f.loops); px.fill("evenodd"); }
-    }
-    if (f.k === "mask") { loops(ix, f.loops); ix.fill("evenodd"); }
-    if (f.k === "lava") { loops(lx, f.loops); lx.fill("evenodd"); hasLava = true; }
+    } else if (f.k === "mask") { loops(ix, f.loops); ix.fill("evenodd"); }
+    else if (f.k === "lava") { loops(lx, f.loops); lx.fill("evenodd"); }
   }
-  for (const f of fx) {
+  if (fxc) for (const f of fx) {
     if (f.k !== "river") continue;
-    hasWater = true; color = color || f.color;
     const line = smoothLine(f.points);
     wx.strokeStyle = "#fff"; wx.lineWidth = f.w; wx.lineCap = "round"; wx.lineJoin = "round";
     loops(wx, [line], false); wx.stroke();
@@ -437,21 +471,37 @@ export function buildMasks(fx, cols, rows) {
       fxc.beginPath(); fxc.moveTo(a[0], a[1]); fxc.lineTo(b[0], b[1]); fxc.stroke();
     }
   }
-  wx.globalCompositeOperation = "destination-out";
-  for (const f of fx) if (f.k === "cover") { loops(wx, f.loops); wx.fill(); }
+  if (wx && hasCover) {
+    wx.globalCompositeOperation = "destination-out";
+    for (const f of fx) if (f.k === "cover") { loops(wx, f.loops); wx.fill(); }
+  }
   const grab = x => { const d = x.getImageData(0, 0, W, H).data, out = new Float32Array(W * H); for (let i = 0; i < out.length; i++) out[i] = d[i * 4] / 255; return out; };
-  const water = grab(wx), indoor = grab(ix), lava = grab(lx), sea = grab(sx), swamp = grab(px);
+  const water = wx ? grab(wx) : null, indoor = ix ? grab(ix) : null, lava = lx ? grab(lx) : null;
+  const sea = sx ? grab(sx) : null, swamp = px ? grab(px) : null;
   const kind = new Uint8Array(W * H * 4);
-  for (let i = 0; i < W * H; i++) { kind[i * 4] = sea[i] * 255; kind[i * 4 + 1] = swamp[i] * 255; kind[i * 4 + 3] = 255; }
-  const flowD = fxc.getImageData(0, 0, W, H).data;
+  for (let i = 0; i < W * H; i++) {
+    const o = i * 4;
+    if (sea) kind[o] = sea[i] * 255;
+    if (swamp) kind[o + 1] = swamp[i] * 255;
+    kind[o + 3] = 255;
+  }
+  const flowD = fxc ? fxc.getImageData(0, 0, W, H).data : null;
   /* La hondura: lejos de la orilla, más hondo (el borde del plano no es orilla) */
-  const depth = blur(water.map(v => v), W, H, S * 1.3);
-  const glow = blur(lava, W, H, S * 1.6), room = blur(indoor, W, H, S * 0.25);
+  const depth = water ? blur(water, W, H, S * 1.3) : null;
+  const glow = lava ? blur(lava, W, H, S * 1.6) : null, room = indoor ? blur(indoor, W, H, S * 0.25) : null;
   const m = new Uint8Array(W * H * 4), a = new Uint8Array(W * H * 4);
   for (let i = 0; i < W * H; i++) {
-    m[i * 4] = water[i] * 255; m[i * 4 + 1] = Math.min(255, Math.max(0, (depth[i] - 0.5) * 2 * 255)) * water[i];
-    m[i * 4 + 2] = indoor[i] * 255; m[i * 4 + 3] = lava[i] * 255;
-    a[i * 4] = flowD[i * 4]; a[i * 4 + 1] = flowD[i * 4 + 1]; a[i * 4 + 2] = Math.min(255, glow[i] * 1.6 * 255); a[i * 4 + 3] = room[i] * 255;
+    const o = i * 4;
+    if (water) {
+      m[o] = water[i] * 255;
+      m[o + 1] = Math.min(255, Math.max(0, (depth[i] - 0.5) * 2 * 255)) * water[i];
+    }
+    if (indoor) m[o + 2] = indoor[i] * 255;
+    if (lava) m[o + 3] = lava[i] * 255;
+    a[o] = flowD ? flowD[o] : 128;
+    a[o + 1] = flowD ? flowD[o + 1] : 128;
+    if (glow) a[o + 2] = Math.min(255, glow[i] * 1.6 * 255);
+    if (room) a[o + 3] = room[i] * 255;
   }
   return { W, H, mask: m, aux: a, kind, hasWater, hasLava, waterColor: color || "#3f7f95" };
 }
@@ -602,6 +652,9 @@ export class Atmos {
   }
   /* El ambiente cambia: se pasa de uno a otro en dos segundos y medio */
   setAtmos(atmos, now = performance.now()) {
+    if (this._atmosSet && atmos === this._atmosRef) return;
+    this._atmosSet = true;
+    this._atmosRef = atmos;
     const key = JSON.stringify(atmos || {});
     if (this.key === key) return;
     this.key = key;

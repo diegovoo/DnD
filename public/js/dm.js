@@ -13,7 +13,6 @@ import { undeployed, deployTray } from "./despliegue.js";
 import { sortCards } from "./orden-tarjetas.js";
 import { startDice3D } from "./dice3d.js";
 import { openCharEditor, openConditions, openTempAC, acShield } from "./char-editor.js";
-import { openBuilder, quickRandom } from "./creador.js";
 import { MapView } from "./map.js";
 import { fullscreenButton, fullscreenElement, toggleFullscreen } from "./fullscreen.js";
 import { openSpellbook } from "./spellbook.js";
@@ -30,15 +29,20 @@ import { listEditor, linesToEntries, entriesToLines } from "./list-editor.js";
 import { ambientToggle, previewSound, stopPreview } from "./ambient.js";
 import { SOUND_LIBRARY, SOUND_CATS, libSound } from "./sound-library.js";
 import { mountLibrary } from "./library.js";
-import { tourButton, inviteTour, openTourIndex } from "./tour.js";
 import { watchCombat, watchKnockouts, watchLevels } from "./efectos.js";
 import { FOE_VIEWS, groupFoes } from "./foes-order.js";
 import { condPill } from "./chips.js";
-import { exampleChars, exampleCombat, isExample, EXAMPLE_MARK } from "./tour-example.js";
 import { currentLang } from "./i18n.js";
 import { TIMES, WEATHERS, SEAS, normalizeAtmos } from "./atmos-core.js";
 import { styleOf, styleLabel, fxHTML, sigilHTML, ensureStyles } from "./estilos.js";
 import { openStyleGallery } from "./estilos-galeria.js";
+
+/* Mismo criterio que tour-example.js, que solo se carga al abrir el tutorial */
+const EXAMPLE_PREFIX = "tour-ex";
+const isExample = id => String(id || "").startsWith(EXAMPLE_PREFIX);
+const EXAMPLE_MARK = /\((?:ejemplo|example)\)/i;
+const loadCreator = () => import("./creador.js");
+const loadTour = () => import("./tour.js");
 
 let tab = "mesa";
 let shownTab = null;
@@ -137,9 +141,13 @@ const exampleGuard = o => {
   if (Date.now() - exampleWarned > 2500) { exampleWarned = Date.now(); toast("Es un ejemplo del tutorial: no cambia la partida"); }
   return null;
 };
-export function tourExample(on, { open = null, turn = null } = {}) {
+let exampleMod = null, exampleLoading = null, exampleWanted = false;
+const loadExample = () => exampleMod ? Promise.resolve(exampleMod)
+  : (exampleLoading || (exampleLoading = import("./tour-example.js").then(m => (exampleMod = m))));
+export async function tourExample(on, { open = null, turn = null } = {}) {
   clearTimeout(exampleOff);
   if (!on) {
+    exampleWanted = false;
     exampleOff = setTimeout(() => {
       if (!example) return;
       example.list.forEach(c => openCards.delete(c.id));
@@ -149,6 +157,9 @@ export function tourExample(on, { open = null, turn = null } = {}) {
     }, 80);
     return;
   }
+  exampleWanted = true;
+  const { exampleChars, exampleCombat } = await loadExample();
+  if (!exampleWanted) return;
   if (!example) {
     const ex = exampleChars(currentLang() === "en");
     example = { ...ex, combat: exampleCombat(ex, 0) };
@@ -247,7 +258,10 @@ export function mountDM(root) {
   /* Van en La mesa, que se repinta entera */
   on(root, "click", "#bestiaryBtn, [data-go=bestiary]", () => toggleDrawer());
   on(root, "click", "#addBtn, [data-go=add]", () => newCharacter());
-  on(root, "click", "#randomBtn, [data-go=random]", () => quickRandom({ place: true }));
+  on(root, "click", "#randomBtn, [data-go=random]", async () => {
+    const { quickRandom } = await loadCreator();
+    quickRandom({ place: true });
+  });
   $("#combatBtn", root).addEventListener("click", toggleCombat);
   $("#restBtn", root).addEventListener("click", openRest);
   $("#undoBtn", root).addEventListener("click", () => { op("undo"); toast("Deshecho"); });
@@ -256,9 +270,13 @@ export function mountDM(root) {
   fitTopbar($(".topbar", root));
   if (window.mesaEscritorio && window.mesaEscritorio.letra) { const ask = () => window.mesaEscritorio.letra("").then(v => { size = v; }).catch(() => {}); ask(); addEventListener("resize", ask); }
   $("#voiceSlot", root).replaceWith(voiceWidget());
-  const help = tourButton("dm");
-  $("#tourSlot", root).replaceWith(help);
-  setTimeout(() => inviteTour("dm", help), 1500);
+  const tourSlot = $("#tourSlot", root);
+  loadTour().then(({ tourButton, inviteTour }) => {
+    if (!tourSlot || !tourSlot.isConnected) return;
+    const help = tourButton("dm");
+    tourSlot.replaceWith(help);
+    setTimeout(() => inviteTour("dm", help), 1500);
+  });
 
   $("#goLive", root).addEventListener("click", goLive);
   const showGame = info => {
@@ -299,7 +317,10 @@ function leaveHiddenBoard() {
   const full = fullscreenElement();
   if (full && tab !== "mapa" && $("#mapPane").contains(full)) toggleFullscreen(full);
 }
-function newCharacter() { openBuilder({ onManual: () => openCharEditor(null, {}), place: true }); }
+async function newCharacter() {
+  const { openBuilder } = await loadCreator();
+  openBuilder({ onManual: () => openCharEditor(null, {}), place: true });
+}
 
 /* ---------- Presencia ---------- */
 function renderPresence(list = store.presence) {
@@ -2905,7 +2926,10 @@ function openMenu() {
     if (what === "qr") toggleQR(inside(what));
     if (what === "ask") askForRoll(inside(what));
     if (what === "rename") renameCampaign(inside(what));
-    if (what === "tour") openTourIndex(null, inside(what));
+    if (what === "tour") {
+      const open = inside(what);
+      loadTour().then(({ openTourIndex }) => openTourIndex(null, open));
+    }
     if (what === "styles") openStyleGallery(inside(what));
     if (what === "screen") openScreenPanel(inside(what));
     if (what === "link") showJoinInfo(inside(what));

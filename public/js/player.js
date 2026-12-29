@@ -12,7 +12,6 @@ import { condPill } from "./chips.js";
 import { dicePanel, renderLog, throwDice, tellTable, wantsPlayerDice3D } from "./dice-panel.js";
 import { openAttacks, areaAttacks, slotsLeft, shapeLabel } from "./attacks.js";
 import { openCharEditor, openConditions, openTempAC, acShield } from "./char-editor.js";
-import { openBuilder } from "./creador.js";
 import { MapView } from "./map.js";
 import { fullscreenButton } from "./fullscreen.js";
 import { openSpellbook } from "./spellbook.js";
@@ -20,7 +19,6 @@ import { sheetTabsHTML, handleSheetAct } from "./sheet.js";
 import { ambientToggle } from "./ambient.js";
 import { langPicker } from "./i18n.js";
 import { icon, withIcon } from "./icons.js";
-import { tourButton, inviteTour } from "./tour.js";
 import { styleOf, styleLabel, fxHTML, sigilHTML, ensureStyles } from "./estilos.js";
 import { currentLang } from "./i18n.js";
 import { watchCombat, watchKnockouts, watchLevels, yourTurn, edgeFlash } from "./efectos.js";
@@ -147,9 +145,13 @@ export function mountPlayer(root) {
   $("#voiceSlot", root).replaceWith(voiceWidget());
   $("#leaveBtn", root).addEventListener("click", () => leave());
   $("#handoutBtn", root).addEventListener("click", openHandout);
-  const help = tourButton("player");
-  $("#tourSlot", root).replaceWith(help);
-  setTimeout(() => inviteTour("player", help), 1500);
+  const tourSlot = $("#tourSlot", root);
+  import("./tour.js").then(({ tourButton, inviteTour }) => {
+    if (!tourSlot || !tourSlot.isConnected) return;
+    const help = tourButton("player");
+    tourSlot.replaceWith(help);
+    setTimeout(() => inviteTour("player", help), 1500);
+  });
   $("#ambientSlot", root).replaceWith(ambientToggle("player"));
   onStatus(ok => {
     const dot = $("#dot", root);
@@ -160,10 +162,12 @@ export function mountPlayer(root) {
   const refit = () => requestAnimationFrame(fitMapPane);
   window.addEventListener("resize", refit);
   if (window.visualViewport) window.visualViewport.addEventListener("resize", refit);
+  bindMapPane($("#pane", root));
   bindActions(root);
   root.classList.add("vfx-arrive");
   setTimeout(() => root.classList.remove("vfx-arrive"), 1400);
   render();
+  fitMapPane();
   watchCombat();
   watchKnockouts();
   watchLevels({ only: () => store.session.charId || null });
@@ -206,8 +210,9 @@ function render() {
   let changed = false;
   if (tab === "ficha") changed = renderSheet(pane, mine);
   else if (tab === "party") changed = renderParty(pane);
-  else if (tab === "mapa") { renderMap(pane, mine); fitMapPane(); }
-  else { renderDice(pane); fitMapPane(); }
+  else if (tab === "mapa") renderMap(pane, mine);
+  else renderDice(pane);
+  if (switched) fitMapPane();
   if (changed) tweenBars(pane, "player:" + tab + ":", switched);
 }
 
@@ -644,48 +649,12 @@ function renderMap(pane, mine) {
     const board = $(".board", pane);
     const fullBtn = fullscreenButton(board, { onChange: () => mapView.draw() });
     if (fullBtn) $(".map-float", board).appendChild(fullBtn);
-    on(pane, "click", "[data-ptool]", (e, b) => {
-      mapView.tool = b.dataset.ptool === "ping" ? "token" : b.dataset.ptool;
-      mapView.pinging = b.dataset.ptool === "ping";
-      pane.querySelectorAll("[data-ptool]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
-    });
-    on(pane, "click", "[data-aim]", (e, b) => {
-      const yo = me();
-      if (b.dataset.aim === "attack" && yo) return attackWith(yo);
-      setAim("");
-      if (yo) paintAim(pane, yo);
-    });
     $("#areaBtn", pane).addEventListener("click", () => pickArea(pane));
     $("#areaClear", pane).addEventListener("click", () => {
       mapView.localShapes = [];
       mapView.pending = null;
       mapView.draw();
       $("#areaClear", pane).classList.add("hidden");
-    });
-
-    on(pane, "click", "[data-pmap]", (e, b) => {
-      const what = b.dataset.pmap;
-      if (what === "in") mapView.zoomBy(1.3);
-      if (what === "out") mapView.zoomBy(1 / 1.3);
-      if (what === "fit") mapView.fitZoom();
-      if (what === "followMe") {
-        const yo = doc().chars.find(c => c.id === mine.id);
-        const enMapa = yo && yo.mx !== null && doc().maps[0] && yo.mapId === doc().maps[0].id;
-        if (!mapView.followMe && !enMapa) {
-          mapView.fitZoom();
-          mapView.followMe = true;
-          try { localStorage.setItem("mesa.followMe", "1"); } catch {}
-          b.setAttribute("aria-pressed", "true");
-          toast("Tu personaje no está en este mapa");
-          return;
-        }
-        mapView.fitZoom();
-        mapView.followMe = !mapView.followMe;
-        try { localStorage.setItem("mesa.followMe", mapView.followMe ? "1" : "0"); } catch {}
-        b.setAttribute("aria-pressed", String(mapView.followMe));
-        toast(mapView.followMe ? "La cámara sigue a tu personaje" : "La cámara sigue la acción");
-        mapView.draw();
-      }
     });
   }
   paintAim(pane, mine);
@@ -703,6 +672,62 @@ function renderMap(pane, mine) {
   const fm = pane.querySelector('[data-pmap="followMe"]');
   if (fm) fm.setAttribute("aria-pressed", String(!!mapView.followMe));
   mapView.set({ map, chars: doc().chars, session: doc().session, log: doc().log, you: mine.id });
+}
+
+/* Los clics del mapa se delegan una sola vez por panel: al cambiar de pestaña
+   y volver, el panel es el mismo nodo y antes se iban apilando escuchas
+   (seguir al personaje se activaba y desactivaba en el mismo clic). */
+const boundMapPanes = new WeakSet();
+export function bindMapPane(pane, env = null) {
+  if (!pane || boundMapPanes.has(pane)) return;
+  boundMapPanes.add(pane);
+  const viewOf = (env && env.view) || (() => mapView);
+  const getMe = (env && env.me) || me;
+  const getDoc = (env && env.doc) || doc;
+  const attackWithNow = (env && env.attack) || (c => attackWith(c));
+  const setAimNow = (env && env.setAim) || setAim;
+  const paintAimNow = (env && env.paintAim) || paintAim;
+  const say = (env && env.toast) || toast;
+  on(pane, "click", "[data-ptool]", (event, b) => {
+    const mapView = viewOf();
+    if (!mapView) return;
+    mapView.tool = b.dataset.ptool === "ping" ? "token" : b.dataset.ptool;
+    mapView.pinging = b.dataset.ptool === "ping";
+    pane.querySelectorAll("[data-ptool]").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+  });
+  on(pane, "click", "[data-aim]", (event, b) => {
+    if (!viewOf()) return;
+    const yo = getMe();
+    if (b.dataset.aim === "attack" && yo) return attackWithNow(yo);
+    setAimNow("");
+    if (yo) paintAimNow(pane, yo);
+  });
+  on(pane, "click", "[data-pmap]", (event, b) => {
+    const mapView = viewOf();
+    if (!mapView) return;
+    const what = b.dataset.pmap;
+    if (what === "in") mapView.zoomBy(1.3);
+    if (what === "out") mapView.zoomBy(1 / 1.3);
+    if (what === "fit") mapView.fitZoom();
+    if (what === "followMe") {
+      const yo = getMe(), data = getDoc();
+      const enMapa = yo && yo.mx !== null && data.maps[0] && yo.mapId === data.maps[0].id;
+      if (!mapView.followMe && !enMapa) {
+        mapView.fitZoom();
+        mapView.followMe = true;
+        try { localStorage.setItem("mesa.followMe", "1"); } catch {}
+        b.setAttribute("aria-pressed", "true");
+        say("Tu personaje no está en este mapa");
+        return;
+      }
+      mapView.fitZoom();
+      mapView.followMe = !mapView.followMe;
+      try { localStorage.setItem("mesa.followMe", mapView.followMe ? "1" : "0"); } catch {}
+      b.setAttribute("aria-pressed", String(mapView.followMe));
+      say(mapView.followMe ? "La cámara sigue a tu personaje" : "La cámara sigue la acción");
+      mapView.draw();
+    }
+  });
 }
 
 /* La pestaña del mapa ocupa justo lo que queda entre la barra de arriba y
@@ -758,7 +783,10 @@ function bindActions(root) {
     if (r && dc) tellTable(`${c ? c.name : store.session.name}: ${r.total >= dc ? "supera" : "falla"} ${b.dataset.label} (CD ${dc})`);
     op("request.done", { id: b.dataset.ask, charId: c ? c.id : "" });
   });
-  on(root, "click", "[data-new]", () => openBuilder({ onManual: () => openCharEditor(null, { isDM: false }) }));
+  on(root, "click", "[data-new]", async () => {
+    const { openBuilder } = await import("./creador.js");
+    openBuilder({ onManual: () => openCharEditor(null, { isDM: false }) });
+  });
   on(root, "click", "[data-import-me]", () => importChars({ isDM: false }));
 
   on(root, "click", "[data-act]", (e, b) => {

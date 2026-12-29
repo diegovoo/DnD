@@ -17,7 +17,6 @@ import { icon, withIcon } from "./icons.js";
 import { store, join, ping, launcher, dmKey, setDMKey, savedSeat, saveSeat, forgetSeat, DEMO } from "./net.js";
 import { whyLost } from "./conexion.js";
 import { langPicker, currentLang, t } from "./i18n.js";
-import { tourButton } from "./tour.js";
 import { styleOf, fxHTML, sigilHTML, ensureStyles, styleLabel } from "./estilos.js";
 import { createScenes } from "./escenas.js";
 import { DEFAULT_SCENE } from "./escena-inicial.js";
@@ -61,6 +60,16 @@ export const cmpVersion = (a, b) => {
   for (let i = 0; i < 3; i++) { const d = (parseInt(x[i], 10) || 0) - (parseInt(y[i], 10) || 0); if (d) return d > 0 ? 1 : -1; }
   return 0;
 };
+
+/* Un asiento guardado solo se tira si el servidor lo rechaza de verdad. Si el
+   ping no contesta (corte pasajero), se conserva y se avisa: perder el
+   personaje elegido obligaría a volver a entrar sin motivo. */
+export async function seatStillValid(s, campaign, pingFn = ping, forget = forgetSeat) {
+  const a = await pingFn(s.token);
+  if (a == null) throw new Error("Sin conexión con la partida");
+  if (!a.ok || a.campaign !== campaign) { forget(s); return false; }
+  return true;
+}
 
 /* app: el contenedor. enter(session): entrar en la partida; devuelve una
    promesa que acaba con la vista puesta. */
@@ -507,8 +516,7 @@ export function openLauncher(host, { wanted = null, enter, installBox }) {
     const c = camp(), name = await needName();
     let s = savedSeat(c.id, "player");
     if (s) {
-      const a = await ping(s.token);
-      if (!a || !a.ok || a.campaign !== c.id) { forgetSeat(s); s = null; }
+      if (!await seatStillValid(s, c.id)) s = null;
       else if (s.name !== name) { await launcher.release(s.token).catch(() => {}); forgetSeat(s); s = null; }
     }
     if (!s) s = { ...await join({ name, role: "player", campaign: c.id, charId, lobby: true }), name };
@@ -807,6 +815,7 @@ export function openLauncher(host, { wanted = null, enter, installBox }) {
   });
   const onSize = () => { paintRail(); ink(ui.tabs, `[data-tab="${S.tab}"]`, "aria-selected"); ink(ui.roles, `[data-role="${S.role}"]`, "aria-checked"); };
   addEventListener("resize", onSize);
+  const onShow = e => { if (e.persisted && !S.leaving) listen(); };
   const fullscreen = e => { if (S.role === "screen" && !e.target.closest("button, input, a")) { if (desk) return void desk.hacer("pantalla"); const d = document.documentElement; document.fullscreenElement ? document.exitFullscreen() : d.requestFullscreen && d.requestFullscreen().catch(() => {}); } };
   app.addEventListener("dblclick", fullscreen);
 
@@ -879,18 +888,23 @@ export function openLauncher(host, { wanted = null, enter, installBox }) {
     if (scenes) scenes.destroy();
     if (audio) { audio.pause(); audio = null; }
     document.removeEventListener("visibilitychange", onHide);
+    wide.removeEventListener("change", aim);
     removeEventListener("resize", onSize);
     removeEventListener("pagehide", stopListening);
+    removeEventListener("pageshow", onShow);
     app.removeEventListener("dblclick", fullscreen);
   }
 
   /* ---------- Arranque ---------- */
   try { $("#name", app).value = localStorage.getItem("mesa.name") || ""; } catch {}
   $("#gateLang", app).appendChild(langPicker());
-  $("#lzTour", app).replaceWith(tourButton("gate"));
+  const tourSlot = $("#lzTour", app);
+  import("./tour.js").then(({ tourButton }) => {
+    if (tourSlot && tourSlot.isConnected) tourSlot.replaceWith(tourButton("gate"));
+  });
   try { const why = sessionStorage.getItem("mesa.notice"); if (why) { sessionStorage.removeItem("mesa.notice"); notice(why, "calm"); } } catch {}
   addEventListener("pagehide", stopListening);
-  addEventListener("pageshow", e => { if (e.persisted && !S.leaving) listen(); });
+  addEventListener("pageshow", onShow);
   paint();
   requestAnimationFrame(() => requestAnimationFrame(() => app.classList.add("lz-in")));
   listen();

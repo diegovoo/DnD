@@ -712,3 +712,62 @@ test("deshacer tras dos operaciones sin advance no olvida lo explorado donde est
   eng.advance();
   assert.ok(eng.doc.maps[0].explored.includes("20,10"), "y al marcharse la party la sigue recordando");
 });
+
+test("deshacer tras liberar un personaje le devuelve la ficha y el jugador puede seguir tocándola", async () => {
+  let presence = 0;
+  const eng = createEngine({ rid, onPresence: () => presence++ });
+  eng.doc = campaign();
+  const seat = eng.join({ name: "Ana", role: "player", charId: "pc1" }, { checkPin: false });
+  assert.ok(seat.client, "la jugadora entra con su personaje");
+  eng.setOnline(seat.client, true);
+
+  await eng.run(dm, [{ type: "char.release", id: "pc1" }]);
+  assert.equal(seat.client.charId, null, "el DM lo ha liberado");
+  const blocked = await eng.run(seat.client, [{ type: "char.patch", id: "pc1", fields: { xp: 5 } }]);
+  assert.ok(blocked.error, "sin personaje no puede tocar la ficha");
+
+  const beforeUndo = presence;
+  const undone = await eng.run(dm, [{ type: "undo" }]);
+  assert.equal(undone.error, null);
+  assert.equal(seat.client.charId, "pc1", "deshacer le devuelve el personaje");
+  assert.ok(presence > beforeUndo, "se avisa de la presencia");
+  const patched = await eng.run(seat.client, [{ type: "char.patch", id: "pc1", fields: { xp: 7 } }]);
+  assert.equal(patched.error, null);
+  assert.equal(eng.doc.chars.find(c => c.id === "pc1").xp, 7);
+});
+
+test("deshacer un personaje recién creado deja al jugador sin ficha", async () => {
+  const eng = createEngine({ rid });
+  eng.doc = campaign();
+  const seat = eng.join({ name: "Nuevo", role: "player" }, { checkPin: false });
+  assert.ok(seat.client);
+  eng.setOnline(seat.client, true);
+  const added = await eng.run(seat.client, [{ type: "char.add", char: { id: "pc-nuevo", kind: "pc", name: "Nuevo" } }]);
+  assert.equal(added.error, null);
+  assert.equal(seat.client.charId, "pc-nuevo");
+  await eng.run(dm, [{ type: "undo" }]);
+  assert.equal(seat.client.charId, null, "deshacer le quita la ficha que se hizo");
+  assert.ok(!eng.doc.chars.some(c => c.id === "pc-nuevo"));
+});
+
+test("una operación rechazada, una expulsión o un cambio vacío no gastan el deshacer", async () => {
+  const eng = createEngine({ rid });
+  eng.doc = campaign();
+  const dmSeat = eng.join({ name: "DM", role: "dm" }, { checkPin: false });
+  const seat = eng.join({ name: "Ana", role: "player", charId: "pc1" }, { checkPin: false });
+  const moved = await eng.run(dmSeat.client, [{ type: "token.move", id: "pc1", x: 3, y: 3 }]);
+  assert.equal(moved.error, null);
+  const rejected = await eng.run(dmSeat.client, [{ type: "token.move", id: "no-existe", x: 3, y: 3 }]);
+  assert.ok(rejected.error, "la operación mala se rechaza");
+  const kicked = await eng.run(dmSeat.client, [{ type: "client.kick", id: seat.client.id }]);
+  assert.equal(kicked.error, null);
+  assert.ok(!eng.clients.has(seat.token));
+  const noop = await eng.run(dmSeat.client, [{ type: "char.patch", id: "pc1", fields: {} }]);
+  assert.equal(noop.error, null);
+
+  const undone = await eng.run(dmSeat.client, [{ type: "undo" }]);
+  assert.equal(undone.error, null);
+  assert.equal(eng.doc.chars.find(c => c.id === "pc1").mx, 1, "deshace el movimiento, no el ruido");
+  const empty = await eng.run(dmSeat.client, [{ type: "undo" }]);
+  assert.match(empty.error || "", /No queda nada/);
+});

@@ -148,13 +148,9 @@ if ("serviceWorker" in navigator && window.isSecureContext && !window.mesaEscrit
 }
 
 startI18n();
-/* En inglés, los conjuros traducidos antes de pintar nada (rollable traduce
-   la descripción entera antes de partirla); si tarda, se arranca igual */
-/* Las caras de serie de las criaturas (la carpeta «fotos» del servidor): sin
-   ellas, o en la versión de prueba, se queda el icono */
-const faces = DEMO ? Promise.resolve() : fetch("fotos/indice.json").then(r => r.ok ? r.json() : null)
+/* Los conjuros en inglés y las caras de serie de las criaturas (la carpeta
+   «fotos» del servidor) llegan aparte: no retrasan el arranque de la mesa. */
+loadSpellTexts().catch(() => {});
+if (!DEMO) fetch("fotos/indice.json").then(r => r.ok ? r.json() : null)
   .then(j => { if (j) setBaseFaces(j.fotos); }, () => {});
-Promise.all([
-  Promise.race([loadSpellTexts(), new Promise(r => setTimeout(r, 1500))]),
-  Promise.race([faces, new Promise(r => setTimeout(r, 1500))])
-]).then(boot).catch(e => { console.error(e); if (!app().children.length) window.cargaFallida(); });
+boot().catch(e => { console.error(e); if (!app().children.length) window.cargaFallida(); });

@@ -10,8 +10,7 @@ import { startDice3D } from "./dice3d.js";
 import { conditionName, acOf, acParts } from "./schema.js";
 import { MapView } from "./map.js";
 import { icon } from "./icons.js";
-import { langPicker } from "./i18n.js";
-import { tourButton } from "./tour.js";
+import { langPicker, currentLang } from "./i18n.js";
 import { styleOf, styleLabel, fxHTML, sigilHTML, ensureStyles } from "./estilos.js";
 import { watchCombat, watchKnockouts, watchLevels, heroFlight, embers } from "./efectos.js";
 
@@ -56,7 +55,21 @@ export function mountScreen(root) {
   startDice3D({ role: "screen" });
   onStatus(ok => $("#sdot", root).classList.toggle("off", !ok));
   $("#slang", root).appendChild(langPicker());
-  $("#stour", root).replaceWith(tourButton("screen"));
+  /* El tutorial pesa más de 100 KB: se carga solo si alguien pide ayuda */
+  const tourSlot = $("#stour", root);
+  const tourLabel = currentLang() === "en" ? "Tutorial and help" : "Tutorial y ayuda";
+  const tourBtn = document.createElement("button");
+  tourBtn.type = "button";
+  tourBtn.className = "icon-btn tour-btn";
+  tourBtn.dataset.keep = "";
+  tourBtn.title = tourLabel;
+  tourBtn.setAttribute("aria-label", tourLabel);
+  tourBtn.innerHTML = icon("help", 18);
+  tourBtn.addEventListener("click", () => import("./tour.js").then(m => {
+    m.setTourRole("screen");
+    m.openTourIndex();
+  }).catch(() => {}));
+  tourSlot.replaceWith(tourBtn);
   /* En la aplicación, la tele es una ventana aparte: salir es cerrarla */
   $("#sout", root).addEventListener("click", async () => { const app = window.mesaEscritorio; if (!(app && app.tele && await app.tele("salir").catch(() => false))) leave(); });
   $("#sfull", root).addEventListener("click", fullscreen);
